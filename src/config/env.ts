@@ -1,0 +1,30 @@
+import { z } from "zod";
+
+const envSchema = z.object({
+    PORT: z.coerce.number().int().positive().default(3001),
+    AUTH0_DOMAIN: z.string().min(1),
+    AUTH0_AUDIENCE: z.string().min(1),
+    AUTH0_M2M_CLIENT_ID: z.string().min(1),
+    AUTH0_M2M_CLIENT_SECRET: z.string().min(1),
+    ROLES_CLAIM: z.string().min(1),
+    ADMIN_ROLE: z.string().min(1).default("admin"),
+    AUTH0_DB_CONNECTION: z.string().min(1).default("Username-Password-Authentication"),
+    // Where invited users land after setting their password (dolphin-frontend)
+    INVITATION_RESULT_URL: z.string().url(),
+    // 7 days, as in the story
+    INVITATION_TTL_SECONDS: z.coerce.number().int().positive().default(604800),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Reads and checks the settings. Fails at start-up if one is missing. */
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+    const result = envSchema.safeParse(source);
+    if (!result.success) {
+        const names = result.error.issues
+            .map((issue) => issue.path.join("."))
+            .join(", ");
+        throw new Error(`Missing or invalid settings: ${names}`);
+    }
+    return result.data;
+}
