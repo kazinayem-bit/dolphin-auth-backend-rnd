@@ -4,7 +4,7 @@ import { loadEnv } from "@/config/env";
 
 const valid = {
     AUTH0_DOMAIN: "example.jp.auth0.com",
-    AUTH0_AUDIENCE: "https://api.example",
+    AUTH0_API_IDENTIFIER: "https://api.example",
     AUTH0_M2M_CLIENT_ID: "id",
     AUTH0_M2M_CLIENT_SECRET: "secret",
     ROLES_CLAIM: "https://example/roles",

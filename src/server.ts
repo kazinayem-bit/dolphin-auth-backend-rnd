@@ -9,7 +9,7 @@ const env = loadEnv();
 const app = buildApp({
     verifyToken: createTokenVerifier({
         domain: env.AUTH0_DOMAIN,
-        audience: env.AUTH0_AUDIENCE,
+        audience: env.AUTH0_API_IDENTIFIER,
         rolesClaim: env.ROLES_CLAIM,
     }),
     userAdmin: new UserAdminService(

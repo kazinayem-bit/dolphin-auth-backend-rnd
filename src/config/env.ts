@@ -3,7 +3,7 @@ import { z } from "zod";
 const envSchema = z.object({
     PORT: z.coerce.number().int().positive().default(3001),
     AUTH0_DOMAIN: z.string().min(1),
-    AUTH0_AUDIENCE: z.string().min(1),
+    AUTH0_API_IDENTIFIER: z.string().min(1),
     AUTH0_M2M_CLIENT_ID: z.string().min(1),
     AUTH0_M2M_CLIENT_SECRET: z.string().min(1),
     ROLES_CLAIM: z.string().min(1),

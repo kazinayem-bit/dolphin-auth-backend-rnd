@@ -44,6 +44,11 @@ describe("admin routes", () => {
             url: "/admin/users/auth0|u1/block",
         });
         expect(response.statusCode).toBe(401);
+        expect(response.json()).toMatchObject({
+            resultCode: "1",
+            messageList: [{ messageCode: "UNAUTHORIZED", fieldID: [] }],
+            data: {},
+        });
         expect(port.setBlocked).not.toHaveBeenCalled();
     });
 
@@ -65,6 +70,7 @@ describe("admin routes", () => {
             headers: { authorization: "Bearer member" },
         });
         expect(response.statusCode).toBe(403);
+        expect(response.json().messageList[0].messageCode).toBe("FORBIDDEN");
         expect(port.setBlocked).not.toHaveBeenCalled();
     });
 
@@ -75,7 +81,8 @@ describe("admin routes", () => {
             url: "/admin/users/auth0|u1/block",
             headers: { authorization: "Bearer admin" },
         });
-        expect(response.statusCode).toBe(204);
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({ resultCode: "0", messageList: [], data: { user_id: "auth0|u1" } });
         expect(port.setBlocked).toHaveBeenCalledWith("auth0|u1", true);
         expect(port.deleteSessions).toHaveBeenCalledWith("auth0|u1");
         expect(port.revokeRefreshTokens).toHaveBeenCalledWith("auth0|u1");
@@ -88,7 +95,8 @@ describe("admin routes", () => {
             url: "/admin/users/auth0|u1/unblock",
             headers: { authorization: "Bearer admin" },
         });
-        expect(response.statusCode).toBe(204);
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({ resultCode: "0", messageList: [], data: { user_id: "auth0|u1" } });
         expect(port.setBlocked).toHaveBeenCalledWith("auth0|u1", false);
         expect(port.deleteSessions).not.toHaveBeenCalled();
     });
@@ -100,7 +108,8 @@ describe("admin routes", () => {
             url: "/admin/users/auth0|u1/sessions",
             headers: { authorization: "Bearer admin" },
         });
-        expect(response.statusCode).toBe(204);
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({ resultCode: "0", messageList: [], data: { user_id: "auth0|u1" } });
         expect(port.deleteSessions).toHaveBeenCalledWith("auth0|u1");
         expect(port.revokeRefreshTokens).toHaveBeenCalledWith("auth0|u1");
         expect(port.setBlocked).not.toHaveBeenCalled();
@@ -125,10 +134,15 @@ describe("invitations", () => {
     it("creates the account and returns the link for the user to set a password", async () => {
         const { app, port } = setup();
         const response = await post(app, "/admin/invitations", { email: "new@example.com" });
-        expect(response.statusCode).toBe(201);
+        expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual({
-            userId: "auth0|new",
-            invitationUrl: "https://tenant/lo/reset?ticket=abc#",
+            resultCode: "0",
+            messageList: [],
+            processDatetime: expect.stringMatching(/^[0-9]{14}$/),
+            data: {
+                user_id: "auth0|new",
+                invitation_url: "https://tenant/lo/reset?ticket=abc#",
+            },
         });
         expect(port.createUser).toHaveBeenCalledWith({
             email: "new@example.com",
@@ -146,6 +160,13 @@ describe("invitations", () => {
         const { app, port } = setup();
         const response = await post(app, "/admin/invitations", { email: "not-an-email" });
         expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({
+            resultCode: "1",
+            messageList: [
+                { messageCode: "INVALID_REQUEST", fieldID: ["email"], message: "A valid email is required" },
+            ],
+            data: {},
+        });
         expect(port.createUser).not.toHaveBeenCalled();
     });
 
@@ -154,6 +175,10 @@ describe("invitations", () => {
         vi.mocked(port.createUser).mockRejectedValue(new EmailAlreadyUsedError());
         const response = await post(app, "/admin/invitations", { email: "taken@example.com" });
         expect(response.statusCode).toBe(409);
+        expect(response.json().messageList[0]).toMatchObject({
+            messageCode: "EMAIL_ALREADY_USED",
+            fieldID: ["email"],
+        });
         expect(port.createPasswordChangeTicket).not.toHaveBeenCalled();
     });
 
@@ -168,10 +193,58 @@ describe("invitations", () => {
         const { app, port } = setup();
         const response = await post(app, "/admin/users/auth0|u1/invitations");
         expect(response.statusCode).toBe(200);
-        expect(response.json()).toEqual({ invitationUrl: "https://tenant/lo/reset?ticket=abc#" });
+        expect(response.json().data).toEqual({
+            user_id: "auth0|u1",
+            invitation_url: "https://tenant/lo/reset?ticket=abc#",
+        });
         expect(port.createUser).not.toHaveBeenCalled();
         expect(port.createPasswordChangeTicket).toHaveBeenCalledWith(
             expect.objectContaining({ userId: "auth0|u1" }),
+        );
+    });
+});
+
+describe("response format", () => {
+    it("answers an unknown route in the same envelope", async () => {
+        const { app } = setup();
+        const response = await app.inject({ method: "GET", url: "/nope" });
+        expect(response.statusCode).toBe(404);
+        expect(response.json()).toMatchObject({
+            resultCode: "1",
+            messageList: [{ messageCode: "NOT_FOUND" }],
+            data: {},
+        });
+    });
+
+    it("hides the details of an unexpected error", async () => {
+        const { app, port } = setup();
+        vi.mocked(port.setBlocked).mockRejectedValue(new Error("secret detail from Auth0"));
+        const response = await app.inject({
+            method: "POST",
+            url: "/admin/users/auth0|u1/unblock",
+            headers: { authorization: "Bearer admin" },
+        });
+        expect(response.statusCode).toBe(500);
+        expect(response.json().messageList[0].messageCode).toBe("INTERNAL_ERROR");
+        expect(response.body).not.toContain("secret detail");
+    });
+});
+
+describe("api docs", () => {
+    it("lists every route in the OpenAPI document without a token", async () => {
+        const { app } = setup();
+        const response = await app.inject({ method: "GET", url: "/docs/json" });
+        expect(response.statusCode).toBe(200);
+        const paths = Object.keys(response.json().paths);
+        expect(paths).toEqual(
+            expect.arrayContaining([
+                "/health",
+                "/admin/users/{userId}/block",
+                "/admin/users/{userId}/unblock",
+                "/admin/users/{userId}/sessions",
+                "/admin/invitations",
+                "/admin/users/{userId}/invitations",
+            ]),
         );
     });
 });

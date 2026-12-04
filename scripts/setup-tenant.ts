@@ -1,0 +1,175 @@
+/**
+ * Sets up the Auth0 tenant objects the backend R&D needs. Safe to re-run:
+ * every step checks first and only creates what is missing.
+ *
+ * Dry run (default): prints what it would do, changes nothing.
+ *   npm run tenant:setup
+ * Apply:
+ *   npm run tenant:setup -- --apply
+ *
+ * Needs AUTH0_DOMAIN and AUTH0_MANAGEMENT_TOKEN (a short-lived token from
+ * Dashboard > Applications > APIs > Auth0 Management API > API Explorer).
+ * The token is used only here and is never stored.
+ * Log every applied step in docs/auth0/auth0-configuration-and-plan.md, section 4.
+ */
+import { ManagementClient } from "auth0";
+
+const apply = process.argv.includes("--apply");
+
+const domain = process.env.AUTH0_DOMAIN ?? "";
+const token = process.env.AUTH0_MANAGEMENT_TOKEN ?? "";
+const audience = process.env.AUTH0_API_IDENTIFIER || "https://api.dolphin.looop.co.jp";
+const rolesClaim = process.env.ROLES_CLAIM || "https://dolphin.looop.co.jp/roles";
+const adminRole = process.env.ADMIN_ROLE || "admin";
+
+const API_NAME = "Dolphin Backend API (R&D)";
+const ADMIN_PERMISSION = "admin:users";
+const M2M_NAME = "Dolphin Auth Backend R&D (M2M)";
+const ACTION_NAME = "Add roles to tokens";
+const M2M_SCOPES = [
+    "read:users",
+    "update:users",
+    "delete:sessions",
+    "delete:refresh_tokens",
+    "create:users",
+    "create:user_tickets",
+];
+
+const actionCode = `exports.onExecutePostLogin = async (event, api) => {
+    const claim = ${JSON.stringify(rolesClaim)};
+    const roles = (event.authorization && event.authorization.roles) || [];
+    api.accessToken.setCustomClaim(claim, roles);
+    api.idToken.setCustomClaim(claim, roles);
+};
+`;
+
+if (!domain || !token) {
+    console.error("Set AUTH0_DOMAIN and AUTH0_MANAGEMENT_TOKEN.");
+    process.exit(1);
+}
+
+const management = new ManagementClient({ domain, token });
+const mgmtAudience = `https://${domain}/api/v2/`;
+
+async function collect<T>(pageable: AsyncIterable<T>): Promise<T[]> {
+    const items: T[] = [];
+    for await (const item of pageable) items.push(item);
+    return items;
+}
+
+function step(done: boolean, text: string): boolean {
+    console.log(`${done ? "[exists]" : apply ? "[create]" : "[would create]"} ${text}`);
+    return !done && apply;
+}
+
+async function main() {
+    console.log(`${apply ? "APPLY" : "DRY RUN"} on ${domain}\n`);
+
+    // 1. API (audience) with the admin permission and RBAC switched on
+    const servers = await collect(await management.resourceServers.list());
+    let api = servers.find((s) => s.identifier === audience);
+    if (step(Boolean(api), `API "${API_NAME}" (${audience})`)) {
+        api = await management.resourceServers.create({
+            identifier: audience,
+            name: API_NAME,
+            signing_alg: "RS256",
+            enforce_policies: true,
+            token_dialect: "access_token_authz",
+            scopes: [{ value: ADMIN_PERMISSION, description: "Use the admin routes" }],
+        });
+    }
+
+    // 2. Role "admin" holding the admin permission
+    const roles = await collect(await management.roles.list());
+    let role = roles.find((r) => r.name === adminRole);
+    if (step(Boolean(role), `Role "${adminRole}"`)) {
+        role = await management.roles.create({
+            name: adminRole,
+            description: "Can use the Dolphin admin routes",
+        });
+    }
+    if (role?.id && apply) {
+        await management.roles.permissions.add(role.id, {
+            permissions: [
+                { resource_server_identifier: audience, permission_name: ADMIN_PERMISSION },
+            ],
+        });
+        console.log(`[ensure] permission ${ADMIN_PERMISSION} on role ${adminRole}`);
+    }
+
+    // 3. Action that puts the roles into the tokens, bound to the login flow
+    const actions = await collect(await management.actions.list());
+    let action = actions.find((a) => a.name === ACTION_NAME);
+    if (
+        step(Boolean(action), `Action "${ACTION_NAME}" (claim ${rolesClaim}), deployed + bound to post-login`)
+    ) {
+        action = await management.actions.create({
+            name: ACTION_NAME,
+            supported_triggers: [{ id: "post-login", version: "v3" }],
+            code: actionCode,
+            runtime: "node22",
+        });
+    }
+    if (apply && action?.id) {
+        // The new action must be built before it can be deployed.
+        for (let i = 0; i < 20; i++) {
+            const current = await management.actions.get(action.id);
+            if (current.status === "built") break;
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        await management.actions.deploy(action.id);
+        const bound = await collect(
+            await management.actions.triggers.bindings.list("post-login"),
+        );
+        const existing = bound.map((b) => ({
+            ref: { type: "action_id" as const, value: b.action?.id ?? "" },
+            display_name: b.display_name,
+        }));
+        if (!existing.some((b) => b.ref.value === action!.id)) {
+            await management.actions.triggers.bindings.updateMany("post-login", {
+                bindings: [
+                    ...existing,
+                    { ref: { type: "action_id", value: action.id }, display_name: ACTION_NAME },
+                ],
+            });
+            console.log("[ensure] action bound to post-login");
+        }
+    }
+
+    // 4. Machine-to-machine app for the Management API, minimum scopes only
+    const clients = await collect(await management.clients.list());
+    let m2m = clients.find((c) => c.name === M2M_NAME);
+    if (step(Boolean(m2m), `M2M app "${M2M_NAME}" with ${M2M_SCOPES.join(", ")}`)) {
+        m2m = await management.clients.create({
+            name: M2M_NAME,
+            app_type: "non_interactive",
+            grant_types: ["client_credentials"],
+        });
+    }
+    if (m2m?.client_id && apply) {
+        const grants = await collect(
+            await management.clientGrants.list({ client_id: m2m.client_id, audience: mgmtAudience }),
+        );
+        if (grants.length === 0) {
+            await management.clientGrants.create({
+                client_id: m2m.client_id,
+                audience: mgmtAudience,
+                scope: M2M_SCOPES,
+            });
+            console.log("[ensure] Management API grant created");
+        }
+        console.log(`\nM2M client id: ${m2m.client_id}`);
+        console.log("Copy the client secret from the dashboard into .env (it is not printed here).");
+    }
+
+    console.log(
+        apply
+            ? "\nDone. Add a row per created object to section 4 of docs/auth0/auth0-configuration-and-plan.md."
+            : "\nDry run only. Re-run with --apply to make the changes.",
+    );
+}
+
+main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});

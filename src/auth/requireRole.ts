@@ -1,12 +1,16 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import type { AuthenticatedUser, TokenVerifier } from "@/auth/tokenVerifier";
+import { fail, MessageCode } from "@/http/envelope";
 
 declare module "fastify" {
     interface FastifyRequest {
         user?: AuthenticatedUser;
     }
 }
+
+const unauthorized = () => fail(MessageCode.unauthorized, "A valid access token is required");
+const forbidden = () => fail(MessageCode.forbidden, "The admin role is required");
 
 /**
  * Route guard: 401 without a valid token, 403 without the required role.
@@ -18,17 +22,17 @@ export function requireRole(verifyToken: TokenVerifier, role: string) {
         const header = request.headers.authorization ?? "";
         const [scheme, token] = header.split(" ");
         if (scheme !== "Bearer" || !token) {
-            return reply.code(401).send({ error: "unauthorized" });
+            return reply.code(401).send(unauthorized());
         }
 
         try {
             request.user = await verifyToken(token);
         } catch {
-            return reply.code(401).send({ error: "unauthorized" });
+            return reply.code(401).send(unauthorized());
         }
 
         if (!request.user.roles.includes(role)) {
-            return reply.code(403).send({ error: "forbidden" });
+            return reply.code(403).send(forbidden());
         }
     };
 }
