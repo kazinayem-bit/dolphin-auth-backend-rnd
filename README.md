@@ -110,15 +110,46 @@ What the tenant needs:
    Assign Roles.) **If your sign-in goes through an Organization** (the token has an `org_id`), also assign
    `admin` inside it: Organizations > the organization > Members > the user > Roles > Assign Roles.
    A sign-in through an Organization only carries the roles held inside it.
-7. **Try it.** Start the server (`npm run dev`), then get an access token **of a user with the
-   admin role**. The Test tab of the API gives a machine token without a user and without roles,
-   so the admin routes answer 403 for it. For a user token (Dev only, the token is short-lived),
-   open this address in the browser, sign in, and copy `access_token` from the address bar after
-   the redirect (the page itself may show an error, the token is in the part after `#`):
-   `https://<AUTH0_DOMAIN>/authorize?response_type=token&client_id=<Dolphin React client id>&redirect_uri=http://127.0.0.1:5173/&audience=<AUTH0_API_IDENTIFIER>&scope=openid`
-   If Auth0 says the application is not authorized for the API, open the API > Application Access
-   tab and authorize Dolphin React for user access. Then open `/docs`, click Authorize and paste the token.
+7. **Try it.** Start the server (`npm run dev`), get an access token (next section), open
+   `/docs`, click Authorize, paste the token and call a route.
 8. **Log it.** Add one row per created object to section 4 of the plan document.
+
+### Getting an access token to test by hand
+
+**Why:** every `/admin` route accepts only an Auth0 access token that was issued for this API
+(`AUTH0_API_IDENTIFIER`) to a user who holds the `admin` role. The frontend will request such a
+token itself later. Until then we do what it will do: send the browser to Auth0, sign in, get a
+token back. The token proves who the caller is and carries the roles the backend checks. The
+Test tab of the API in the dashboard is not enough: it gives a machine token without a user
+and without roles, so the admin routes answer 403.
+
+1. Open this address in the browser (values are for the Dev tenant):
+
+   ```text
+   https://looop-dev.jp.auth0.com/authorize?response_type=token&client_id=a8JsXOcSp5QydId5fwOEIW7D6MD417Q5&redirect_uri=http://127.0.0.1:5173/&audience=https://api.dolphin.looop.co.jp&scope=openid
+   ```
+
+2. Sign in as a user with the `admin` role and complete MFA.
+3. Auth0 redirects to `http://127.0.0.1:5173/#access_token=…`. The page may show an error or
+   nothing because the app is not running. Ignore that: the token is in the address bar.
+4. Copy the text after `access_token=` up to the next `&`.
+5. In `http://localhost:3001/docs` click **Authorize**, paste it, Authorize, Close. Swagger keeps
+   it across page reloads.
+
+| Part of the address | Meaning |
+| --- | --- |
+| `response_type=token` | Return an access token directly (implicit flow, enabled on Dolphin React). A Dev shortcut: the real frontend uses Authorization Code with PKCE |
+| `client_id` | The Dolphin React application (public identifier) |
+| `redirect_uri` | Must be in the application's Allowed Callback URLs |
+| `audience` | The API the token is for. Without it the backend rejects the token |
+| `scope=openid` | Sign-in only. The roles come from the Action, not from a scope |
+
+If it fails: *application is not authorized for the API* means authorizing Dolphin React under
+the API > Application Access tab. A 401 means the token expired (24 hours now) or was cut short
+when copying. A 403 means the token has no `admin` role: decode the middle part (Base64) and
+check the roles claim. If it has an `org_id`, the role must be assigned inside the Organization.
+The Dev token lifetime is raised to 24 hours (plan doc, change-log row 12); keep it short elsewhere.
+Never paste a token into chats, tickets or code.
 
 ### Environment variables
 
