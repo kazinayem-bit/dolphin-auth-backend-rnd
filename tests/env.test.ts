@@ -16,7 +16,13 @@ describe("loadEnv", () => {
         const env = loadEnv(valid);
         expect(env.PORT).toBe(3001);
         expect(env.ADMIN_ROLE).toBe("admin");
-        expect(env.INVITATION_TTL_SECONDS).toBe(604800);
+        expect(env.INVITATION_TTL_SECONDS).toBe(86400);
+    });
+
+    it("treats the password reset client id as optional, and a blank value as not set", () => {
+        expect(loadEnv(valid).AUTH0_FRONTEND_CLIENT_ID).toBeUndefined();
+        expect(loadEnv({ ...valid, AUTH0_FRONTEND_CLIENT_ID: "" }).AUTH0_FRONTEND_CLIENT_ID).toBeUndefined();
+        expect(loadEnv({ ...valid, AUTH0_FRONTEND_CLIENT_ID: "abc" }).AUTH0_FRONTEND_CLIENT_ID).toBe("abc");
     });
 
     it("names the missing settings but never prints values", () => {

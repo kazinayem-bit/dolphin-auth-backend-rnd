@@ -33,6 +33,8 @@ const M2M_SCOPES = [
     "delete:refresh_tokens",
     "create:users",
     "create:user_tickets",
+    // Reads the logs, to measure how fast failed logins show up (lockout, G-01 to G-05)
+    "read:logs",
 ];
 
 const actionCode = `exports.onExecutePostLogin = async (event, api) => {
@@ -146,20 +148,38 @@ async function main() {
             grant_types: ["client_credentials"],
         });
     }
-    if (m2m?.client_id && apply) {
+    if (m2m?.client_id) {
         const grants = await collect(
             await management.clientGrants.list({ client_id: m2m.client_id, audience: mgmtAudience }),
         );
-        if (grants.length === 0) {
-            await management.clientGrants.create({
-                client_id: m2m.client_id,
-                audience: mgmtAudience,
-                scope: M2M_SCOPES,
-            });
-            console.log("[ensure] Management API grant created");
+        const grant = grants[0];
+        if (!grant) {
+            if (apply) {
+                await management.clientGrants.create({
+                    client_id: m2m.client_id,
+                    audience: mgmtAudience,
+                    scope: M2M_SCOPES,
+                });
+            }
+            console.log(`${apply ? "[create]" : "[would create]"} Management API grant`);
+        } else {
+            // Add scopes that are missing. Scopes already granted are never removed.
+            const missing = M2M_SCOPES.filter((scope) => !(grant.scope ?? []).includes(scope));
+            if (missing.length > 0 && apply && grant.id) {
+                await management.clientGrants.update(grant.id, {
+                    scope: [...(grant.scope ?? []), ...missing],
+                });
+            }
+            console.log(
+                missing.length === 0
+                    ? "[exists] Management API grant has all scopes"
+                    : `${apply ? "[update]" : "[would update]"} Management API grant, add: ${missing.join(", ")}`,
+            );
         }
-        console.log(`\nM2M client id: ${m2m.client_id}`);
-        console.log("Copy the client secret from the dashboard into .env (it is not printed here).");
+        if (apply) {
+            console.log(`\nM2M client id: ${m2m.client_id}`);
+            console.log("Copy the client secret from the dashboard into .env (it is not printed here).");
+        }
     }
 
     console.log(

@@ -6,14 +6,18 @@ import { z } from "zod";
 import { requireRole } from "@/auth/requireRole";
 import type { TokenVerifier } from "@/auth/tokenVerifier";
 import { errorSchema, fail, MessageCode, ok, successSchema } from "@/http/envelope";
+import type { PasswordResetService } from "@/passwordReset/passwordResetService";
 import { EmailAlreadyUsedError, type UserAdminService } from "@/users/userAdminService";
 
 const inviteBody = z.object({ email: z.string().trim().email() });
+const resetBody = z.object({ identifier: z.string().trim().min(1).max(254) });
 
 interface AppDependencies {
     verifyToken: TokenVerifier;
     userAdmin: UserAdminService;
     adminRole: string;
+    /** Forgot password. The route is only added when this is given. */
+    passwordReset?: PasswordResetService;
     logger?: boolean;
 }
 
@@ -44,6 +48,7 @@ export function buildApp({
     verifyToken,
     userAdmin,
     adminRole,
+    passwordReset,
     logger = true,
 }: AppDependencies) {
     const app = Fastify({ logger });
@@ -93,6 +98,76 @@ export function buildApp({
             { schema: { tags: ["system"], summary: "Liveness check" } },
             async () => ({ status: "ok" }),
         );
+
+        if (passwordReset) {
+            // Public: the user is not signed in when they forget the password.
+            routes.post(
+                "/password-reset-requests",
+                {
+                    attachValidation: true,
+                    schema: {
+                        tags: ["password"],
+                        summary: "Forgot password: start a reset by email or User ID",
+                        body: {
+                            type: "object",
+                            required: ["identifier"],
+                            properties: {
+                                identifier: {
+                                    type: "string",
+                                    description: "Email address or User ID of the account",
+                                    examples: ["USR000001"],
+                                },
+                            },
+                        },
+                        response: {
+                            200: successSchema({
+                                outcome: {
+                                    type: "string",
+                                    description:
+                                        "ACCEPTED for every identifier, known or not (no email address is returned)",
+                                },
+                            }),
+                            400: errorSchema,
+                            429: errorSchema,
+                        },
+                    },
+                },
+                async (request, reply) => {
+                    const body = resetBody.safeParse(request.body);
+                    if (!body.success) {
+                        return reply
+                            .code(400)
+                            .send(
+                                fail(
+                                    MessageCode.invalidRequest,
+                                    "An email address or User ID is required",
+                                    ["identifier"],
+                                ),
+                            );
+                    }
+                    const result = await passwordReset.request(body.data.identifier);
+                    if (result.status === "rate-limited") {
+                        const seconds = result.retryAfterSeconds;
+                        return reply
+                            .code(429)
+                            .header("retry-after", String(seconds))
+                            .send(
+                                fail(
+                                    MessageCode.rateLimited,
+                                    `Too many requests. Try again in ${seconds} seconds.`,
+                                    ["identifier"],
+                                    { retry_after_seconds: seconds },
+                                ),
+                            );
+                    }
+                    // The email is requested after the answer, so its time cannot give the account away.
+                    result.done.catch((error: unknown) =>
+                        request.log.error({ err: error }, "password reset request failed"),
+                    );
+                    return ok({ outcome: "ACCEPTED" });
+                },
+            );
+        }
 
         routes.post<{ Params: { userId: string } }>(
             "/admin/users/:userId/block",

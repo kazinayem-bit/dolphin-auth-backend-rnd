@@ -6,7 +6,7 @@ access checks). The gaps are listed in `docs/auth0/auth0-vs-authentication-user-
 in dolphin-frontend. When the R&D is done, the code is handed to the backend
 team, who decide whether to use it or build it themselves.
 
-Status: first slice. The tenant objects exist in the Dev tenant (since 2026-12-04) and the invitation route has been tried against it. Block, unblock and end-sessions are covered by tests only and have not been tried against the tenant. Whether invited users can sign in through the Organization is not confirmed (see the plan doc, section 6).
+Status: first slice. The tenant objects exist in the Dev tenant (since 2026-12-04) and the invitation route has been tried against it. Block, unblock and end-sessions are covered by tests only and have not been tried against the tenant. An invited user who is not an Organization member signed in successfully (plan doc, section 6, question 3).
 
 ## Quick start
 
@@ -26,8 +26,9 @@ npm run typecheck
 | `POST /admin/users/:userId/block`      | admin role | Blocks the account (Auth0 administrator block), ends its sessions, revokes its refresh tokens | G-02, G-07 |
 | `POST /admin/users/:userId/unblock`    | admin role | Removes the block                                                                             | G-02       |
 | `DELETE /admin/users/:userId/sessions` | admin role | Ends all sessions and revokes refresh tokens                                                  | G-07       |
-| `POST /admin/invitations`              | admin role | Body `{ email }`. Creates the account and returns `data.invitation_url`, where the user sets their own password (valid 7 days). 409 if the email exists | G-16 |
+| `POST /admin/invitations`              | admin role | Body `{ email }`. Creates the account and returns `data.invitation_url`, where the user sets their own password (valid 24 hours). 409 if the email exists | G-16 |
 | `POST /admin/users/:userId/invitations` | admin role | Returns a new `data.invitation_url` for a user who has not set a password yet (resend). Earlier links keep working until they expire | G-03 |
+| `POST /password-reset-requests` | anyone (no token) | Forgot password. Body `{ identifier }`: an email or a User ID. Always answers 200 `ACCEPTED` for a valid request, known account or not. Limits: 60 seconds between requests, 5 per hour per account (429 `RATE_LIMITED`, `data.retry_after_seconds`). Only available when `AUTH0_FRONTEND_CLIENT_ID` is set | G-35, G-12 |
 
 Every `/admin` route checks the access token (signature, issuer, audience,
 expiry) and the admin role from the roles claim (gap G-26).
@@ -84,7 +85,7 @@ What the tenant needs:
 - A post-login **Action** that puts the user's roles in the access token under `ROLES_CLAIM`.
 - A **machine-to-machine (M2M) app**: an Auth0 app without users or a login screen. The
   backend uses it to call the Auth0 Management API. It is authorised only for
-  `read:users`, `update:users`, `delete:sessions`, `delete:refresh_tokens`, `create:users`, `create:user_tickets`.
+  `read:users`, `update:users`, `delete:sessions`, `delete:refresh_tokens`, `create:users`, `create:user_tickets` (plus `read:logs` for the lockout research).
 
 ### Step by step (Dev tenant)
 
@@ -159,9 +160,68 @@ Never paste a token into chats, tickets or code.
 | `AUTH0_API_IDENTIFIER` | The API identifier you chose (step 3) |
 | `AUTH0_M2M_CLIENT_ID`, `AUTH0_M2M_CLIENT_SECRET` | M2M app settings in the dashboard (step 4) |
 | `ROLES_CLAIM`, `ADMIN_ROLE` | Our choices. Keep them equal to the Action and the role name |
+| `AUTH0_FRONTEND_CLIENT_ID` | Optional. Public client ID of the app our users sign in to (Dolphin React, see the plan doc, section 3.1). Used by every user-facing flow, today the reset email. Without it the forgot-password route is off |
 | `AUTH0_MANAGEMENT_TOKEN` | Setup script only (step 1). Remove it afterwards |
 
 The secret and the token stay in `.env` (or the pipeline's secret store), never in the repo.
+
+## Measuring failed logins (research for the lockout)
+
+The lockout stories (G-01, G-02, G-04, G-05, G-34) need the backend to see every wrong
+password quickly and to know which account it belongs to. Auth0 only tells us through its
+logs. `npm run measure:logs` shows how fast they appear and what they contain.
+
+Before the first run:
+
+1. Add the scope `read:logs` to the M2M app: Applications > APIs > Auth0 Management API >
+   Application Access > `Dolphin Auth Backend R&D (M2M)` (expand it) > tick `read:logs` > Update. Do not use the Permissions tab of our own API: `read:logs` belongs to the Management API.
+   (`npm run tenant:setup` adds it as well when run with a management token.) Log it in the plan doc, section 4.
+2. Create a **test user** only for this (User Management > Users > Create User, for example
+   `lockout.test@looop.co.jp`). Never use a real account: Auth0 blocks the account after too many
+   wrong passwords. The script needs no password.
+
+Run:
+
+```sh
+npm run measure:logs -- 240      # watch the tenant logs for 240 seconds
+```
+
+While it runs, make wrong-password attempts for the test user (sign-in page of Dolphin React,
+or the headless browser), plus a few with an unknown email. The report lists each event with
+the seconds between Auth0's event time and the first time it showed up, for two ways of
+reading the logs (checkpoint polling and search), and the median and maximum per event type
+(`fp` wrong password, `fu` unknown user, `limit_wc` blocked by Auth0's brute-force protection,
+`s` success). `npm run inspect:logs -- 30 fp,fu` lists the fields of those events. `npm run set-blocked -- <userId> true|false` sets or removes the administrator block on a TEST user for manual tests. Repeated failed attempts from one computer can make the login page show a bot check ("Verifying…") that the headless browser cannot pass: leave some time between test rounds. A log stream (webhook) is not measured because it needs a public HTTPS address.
+The lag includes any difference between this computer's clock and Auth0's.
+
+## Experiment: sign in with a User ID
+
+`npm run userid:experiment -- setup` builds an isolated test setup (a database connection with email and
+username as identifiers, a test application that can use only that connection, two test users
+`USR000001` and `USR000002`) and prints the sign-in address and a throwaway password. `... -- cleanup`
+deletes everything again. It needs a short-lived Management API token in `AUTH0_MANAGEMENT_TOKEN` (the API
+Explorer token, see "Step by step") and the token must come from an application that you delete afterwards.
+Results: gap analysis section 5.2 in dolphin-frontend. `npm run inspect:logs -- 25 fp,fu list` prints one
+line per log event (time, type, account, typed name) to see which account an attempt belongs to.
+`npm run ticket -- <userId> <resultUrl|-> [clientId]` creates a password link for a TEST user, to try what the
+user sees after setting a password (gap analysis section 5.3). The link is a secret: do not paste it anywhere.
+
+## Forgot password
+
+`POST /password-reset-requests` (story: forgot password with an email or a User ID, gaps G-35 and G-12).
+
+- **Same answer for every identifier.** The account is looked up for every request, so a known and an unknown identifier cost the same. The answer is 200 `ACCEPTED` for both and never contains an email address. The email is requested from Auth0 after the answer, in the background, so its time is not visible either.
+- **Email or User ID.** An identifier with `@` is looked up by email, anything else as a username (the User ID). The reset email always goes to the account's own address. The real database connection has no username attribute yet (gap G-33), so a User ID is not found there until it has one.
+- **No email for blocked accounts.** A locked or deactivated account gets the same answer but no email, because an Auth0 password reset removes the administrator block (G-13). The same goes for an account whose email is not verified.
+- **Limits.** 60 seconds between two requests and 5 per hour, per account: an email and a User ID of the same account share them, and an unknown identifier is limited by what was typed (case ignored). The answer is 429 `RATE_LIMITED` with `data.retry_after_seconds` and a `Retry-After` header, for known and unknown identifiers alike.
+- **Switching it on.** Set `AUTH0_FRONTEND_CLIENT_ID` in `.env` to the public client ID of Dolphin React. The email uses the tenant's "Change Password" template.
+
+Limits of this R&D version:
+
+- The request history is kept in memory: it is lost on restart and not shared between servers. The real backend needs a shared store.
+- The reset link lifetime (the story wants 30 minutes) is a setting of the tenant's email template (Branding > Email Templates > Change Password, URL lifetime). It has not been set or checked, and it is a tenant change to log.
+- No CORS is set, so a browser on another address cannot call the route yet. The custom login screens will need it.
+- The username search can lag a few seconds behind a brand new account (Auth0 search index). The lookup by email does not.
 
 ## Known limits
 

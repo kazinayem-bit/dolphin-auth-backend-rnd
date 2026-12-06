@@ -32,6 +32,7 @@ export const MessageCode = {
     forbidden: "FORBIDDEN",
     invalidRequest: "INVALID_REQUEST",
     emailAlreadyUsed: "EMAIL_ALREADY_USED",
+    rateLimited: "RATE_LIMITED",
     notFound: "NOT_FOUND",
     internalError: "INTERNAL_ERROR",
 } as const;
@@ -57,16 +58,18 @@ export function ok<T extends object>(data: T): ApiEnvelope<T> {
     return { resultCode: RESULT_OK, messageList: [], processDatetime: processDatetime(), data };
 }
 
+/** An error answer. `data` is empty unless the caller needs a value, for example the seconds to wait. */
 export function fail(
     messageCode: string,
     message: string,
     fieldID: string[] = [],
-): ApiEnvelope<Record<string, never>> {
+    data: Record<string, unknown> = {},
+): ApiEnvelope<Record<string, unknown>> {
     return {
         resultCode: RESULT_ERROR,
         messageList: [{ messageCode, fieldID, message }],
         processDatetime: processDatetime(),
-        data: {},
+        data,
     };
 }
 
@@ -101,5 +104,5 @@ export function successSchema(dataProperties: Record<string, { type: "string"; d
 /** Schema of every error response: `data` is empty. */
 export const errorSchema = {
     type: "object",
-    properties: { ...envelopeProperties, data: { type: "object" } },
+    properties: { ...envelopeProperties, data: { type: "object", additionalProperties: true } },
 } as const;

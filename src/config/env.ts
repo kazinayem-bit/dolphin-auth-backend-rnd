@@ -11,8 +11,15 @@ const envSchema = z.object({
     AUTH0_DB_CONNECTION: z.string().min(1).default("Username-Password-Authentication"),
     // Where invited users land after setting their password (dolphin-frontend)
     INVITATION_RESULT_URL: z.string().url(),
-    // 7 days, as in the story
-    INVITATION_TTL_SECONDS: z.coerce.number().int().positive().default(604800),
+    // 24 hours, as in the stories (US-01, US-03)
+    INVITATION_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+    // Public client ID of the application the password reset email is sent for (for example
+    // Dolphin React). The forgot-password route is only available when this is set.
+    // A blank value counts as not set.
+    AUTH0_FRONTEND_CLIENT_ID: z.preprocess(
+        (value) => (value === "" ? undefined : value),
+        z.string().min(1).optional(),
+    ),
 });
 
 export type Env = z.infer<typeof envSchema>;

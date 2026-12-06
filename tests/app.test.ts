@@ -27,7 +27,7 @@ function setup() {
         verifyToken,
         userAdmin: new UserAdminService(
             port,
-            { connection: "db", resultUrl: "http://app", ttlSeconds: 604800 },
+            { connection: "db", resultUrl: "http://app", ttlSeconds: 86400 },
             () => "generated-password",
         ),
         adminRole: "admin",
@@ -152,7 +152,7 @@ describe("invitations", () => {
         expect(port.createPasswordChangeTicket).toHaveBeenCalledWith({
             userId: "auth0|new",
             resultUrl: "http://app",
-            ttlSeconds: 604800,
+            ttlSeconds: 86400,
         });
     });
 
