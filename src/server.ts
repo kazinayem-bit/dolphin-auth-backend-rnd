@@ -25,6 +25,7 @@ const passwordReset = env.AUTH0_FRONTEND_CLIENT_ID
 
 const app = buildApp({
     passwordReset,
+    allowedOrigins: env.CORS_ALLOWED_ORIGINS,
     verifyToken: createTokenVerifier({
         domain: env.AUTH0_DOMAIN,
         audience: env.AUTH0_API_IDENTIFIER,

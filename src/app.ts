@@ -1,3 +1,4 @@
+import cors from "@fastify/cors";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import Fastify, { type FastifyError } from "fastify";
@@ -18,6 +19,8 @@ interface AppDependencies {
     adminRole: string;
     /** Forgot password. The route is only added when this is given. */
     passwordReset?: PasswordResetService;
+    /** Browser origins allowed to call the API (the login screens, the app). Empty or missing: no CORS. */
+    allowedOrigins?: string[];
     logger?: boolean;
 }
 
@@ -49,9 +52,21 @@ export function buildApp({
     userAdmin,
     adminRole,
     passwordReset,
+    allowedOrigins = [],
     logger = true,
 }: AppDependencies) {
     const app = Fastify({ logger });
+
+    // Only the listed origins may call the API from a browser. No list: no CORS headers at all.
+    if (allowedOrigins.length > 0) {
+        app.register(cors, {
+            origin: allowedOrigins,
+            methods: ["GET", "POST", "OPTIONS"],
+            allowedHeaders: ["Content-Type", "Authorization"],
+            exposedHeaders: ["Retry-After"],
+            maxAge: 600,
+        });
+    }
     const adminOnly = requireRole(verifyToken, adminRole);
 
     // Every answer, errors included, uses the Search Hub envelope (see http/envelope.ts).

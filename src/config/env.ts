@@ -20,6 +20,17 @@ const envSchema = z.object({
         (value) => (value === "" ? undefined : value),
         z.string().min(1).optional(),
     ),
+    // Browser origins allowed to call the API, comma separated, for example
+    // "https://login.dolphin.looop.co.jp,http://127.0.0.1:5173". Blank: no CORS.
+    CORS_ALLOWED_ORIGINS: z
+        .string()
+        .default("")
+        .transform((value) =>
+            value
+                .split(",")
+                .map((origin) => origin.trim())
+                .filter((origin) => origin !== ""),
+        ),
 });
 
 export type Env = z.infer<typeof envSchema>;

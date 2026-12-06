@@ -160,6 +160,7 @@ Never paste a token into chats, tickets or code.
 | `AUTH0_API_IDENTIFIER` | The API identifier you chose (step 3) |
 | `AUTH0_M2M_CLIENT_ID`, `AUTH0_M2M_CLIENT_SECRET` | M2M app settings in the dashboard (step 4) |
 | `ROLES_CLAIM`, `ADMIN_ROLE` | Our choices. Keep them equal to the Action and the role name |
+| `CORS_ALLOWED_ORIGINS` | Optional. Browser origins allowed to call the API, comma separated (the custom login screens, the app). Blank: no CORS headers |
 | `AUTH0_FRONTEND_CLIENT_ID` | Optional. Public client ID of the app our users sign in to (Dolphin React, see the plan doc, section 3.1). Used by every user-facing flow, today the reset email. Without it the forgot-password route is off |
 | `AUTH0_MANAGEMENT_TOKEN` | Setup script only (step 1). Remove it afterwards |
 
@@ -220,7 +221,7 @@ Limits of this R&D version:
 
 - The request history is kept in memory: it is lost on restart and not shared between servers. The real backend needs a shared store.
 - The reset link lifetime (the story wants 30 minutes) is a setting of the tenant's email template (Branding > Email Templates > Change Password, URL lifetime). It has not been set or checked, and it is a tenant change to log.
-- No CORS is set, so a browser on another address cannot call the route yet. The custom login screens will need it.
+- CORS is off until `CORS_ALLOWED_ORIGINS` lists the origins (the custom login screens on the custom domain, the app). Only listed origins are allowed, for GET and POST, and the browser can read `Retry-After`. Tried from a real browser page (the app address) on 2026-12-06: works.
 - The username search can lag a few seconds behind a brand new account (Auth0 search index). The lookup by email does not.
 
 ## Known limits
