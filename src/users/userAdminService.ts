@@ -19,6 +19,11 @@ export interface UserAdminPort {
     }): Promise<string>;
 }
 
+export interface UserAdminHooks {
+    /** Called after an account was unblocked. */
+    onUnblocked?: (userId: string) => void;
+}
+
 export class EmailAlreadyUsedError extends Error {
     constructor() {
         super("An account with this email already exists");
@@ -50,6 +55,7 @@ export class UserAdminService {
         private readonly auth0: UserAdminPort,
         private readonly invitation?: InvitationSettings,
         private readonly generatePassword: () => string = randomPassword,
+        private readonly hooks: UserAdminHooks = {},
     ) {}
 
     /**
@@ -98,7 +104,12 @@ export class UserAdminService {
         await this.endAllSessions(userId);
     }
 
+    /**
+     * Unblocks the account. Auth0's log has no entry that says an account was unblocked, so the
+     * lockout counter is told here (`onUnblocked`) and starts again from zero.
+     */
     async unblock(userId: string): Promise<void> {
         await this.auth0.setBlocked(userId, false);
+        this.hooks.onUnblocked?.(userId);
     }
 }

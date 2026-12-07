@@ -19,6 +19,14 @@ describe("loadEnv", () => {
         expect(env.INVITATION_TTL_SECONDS).toBe(86400);
     });
 
+    it("locks after 5 wrong passwords and reads the logs every 5 seconds unless set otherwise", () => {
+        const env = loadEnv(valid);
+        expect(env.LOCKOUT_THRESHOLD).toBe(5);
+        expect(env.LOCKOUT_POLL_INTERVAL_SECONDS).toBe(5);
+        expect(loadEnv({ ...valid, LOCKOUT_POLL_INTERVAL_SECONDS: "2" }).LOCKOUT_POLL_INTERVAL_SECONDS).toBe(2);
+        expect(() => loadEnv({ ...valid, LOCKOUT_THRESHOLD: "0" })).toThrow();
+    });
+
     it("treats the password reset client id as optional, and a blank value as not set", () => {
         expect(loadEnv(valid).AUTH0_FRONTEND_CLIENT_ID).toBeUndefined();
         expect(loadEnv({ ...valid, AUTH0_FRONTEND_CLIENT_ID: "" }).AUTH0_FRONTEND_CLIENT_ID).toBeUndefined();

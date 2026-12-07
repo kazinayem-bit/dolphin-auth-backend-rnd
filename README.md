@@ -8,7 +8,9 @@ team, who decide whether to use it or build it themselves.
 
 Repository: https://github.com/kazinayem-bit/dolphin-auth-backend-rnd (integration branch `dev`).
 
-Status: first slice. The tenant objects exist in the Dev tenant (since 2026-12-04) and the invitation route has been tried against it. Block, unblock and end-sessions are covered by tests only and have not been tried against the tenant. An invited user who is not an Organization member signed in successfully (plan doc, section 6, question 3).
+Status: the invitation, admin block/unblock, forgot-password (with limits) and CORS pieces are built (2026-12-07). The lockout counter is next.
+
+Earlier status: first slice. The tenant objects exist in the Dev tenant (since 2026-12-04) and the invitation route has been tried against it. Block, unblock and end-sessions are covered by tests only and have not been tried against the tenant. An invited user who is not an Organization member signed in successfully (plan doc, section 6, question 3).
 
 ## Quick start
 
@@ -162,6 +164,7 @@ Never paste a token into chats, tickets or code.
 | `AUTH0_API_IDENTIFIER` | The API identifier you chose (step 3) |
 | `AUTH0_M2M_CLIENT_ID`, `AUTH0_M2M_CLIENT_SECRET` | M2M app settings in the dashboard (step 4) |
 | `ROLES_CLAIM`, `ADMIN_ROLE` | Our choices. Keep them equal to the Action and the role name |
+| `LOCKOUT_THRESHOLD`, `LOCKOUT_POLL_INTERVAL_SECONDS` | Optional. Wrong passwords in a row that lock an account (default 5) and how often the Auth0 logs are read for failed logins (default 5 seconds) |
 | `CORS_ALLOWED_ORIGINS` | Optional. Browser origins allowed to call the API, comma separated (the custom login screens, the app). Blank: no CORS headers |
 | `AUTH0_FRONTEND_CLIENT_ID` | Optional. Public client ID of the app our users sign in to (Dolphin React, see the plan doc, section 3.1). Used by every user-facing flow, today the reset email. Without it the forgot-password route is off |
 | `AUTH0_MANAGEMENT_TOKEN` | Setup script only (step 1). Remove it afterwards |
@@ -226,6 +229,28 @@ Limits of this R&D version:
 - CORS is off until `CORS_ALLOWED_ORIGINS` lists the origins (the custom login screens on the custom domain, the app). Only listed origins are allowed, for GET and POST, and the browser can read `Retry-After`. Tried from a real browser page (the app address) on 2026-12-06: works.
 - The username search can lag a few seconds behind a brand new account (Auth0 search index). The lookup by email does not.
 
+## Lockout (US-08, gaps G-01, G-02, G-04, G-05, G-34)
+
+Built and unit-tested, not yet tried against the tenant. The login happens on Auth0's own page, so our API is never called by a wrong password. The backend therefore asks the Auth0 login log every `LOCKOUT_POLL_INTERVAL_SECONDS` (5) what happened, counts the wrong passwords per account and blocks the account at the 5th in a row. It starts with the backend. Check the reading without changing anything: `npm run lockout:smoke`.
+
+- `src/lockout/lockoutCounter.ts`: one counter per account (`user_id`, so email and User ID share it), reset by a successful login or an admin unblock. Unknown identifiers get the same countdown by typed name and are never blocked.
+- `src/lockout/lockoutMonitor.ts`: the 5-second reader. Counts each log entry once, ignores accounts that are already blocked, treats a not-yet-activated account like an unknown identifier (US-08 AC9), retries a failed block.
+- `src/auth0/lockoutAdapters.ts`: the two Auth0 reads (log and account status). Needs the scopes `read:logs` and `read:users`.
+- The admin unblock route resets the counter (the log has no unblock entry).
+
+**Accepted gap:** the log shows an event 1 to 3 seconds late, so a very fast sixth attempt can pass.
+
+**Not tested or not possible yet, and what each one waits for**
+
+| Item | Waits for |
+| --- | --- |
+| Live run: 5 wrong passwords block the test user | A manual run by the developer with the backend running |
+| The successful-login event after MFA resets the count | The same live run |
+| Exact, live count (no lag) | A backend that Auth0 can call (custom database connection, code parked in a git stash) |
+| Counts survive a restart or work on several servers | A database for the counter (real backend) |
+| Show "4, 3, 2, 1 attempts left", "Contact support", fake countdown for unknown names | Custom login screen (custom domain) |
+| How long and how many fake countdowns to keep (US-08 Dependencies) | Security and Development decision |
+| Old reset links stop working once locked | Not possible with Auth0 tickets (G-16) |
 ## Known limits
 
 - Access tokens already issued stay valid until they expire. Keep their

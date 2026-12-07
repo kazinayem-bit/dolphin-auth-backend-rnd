@@ -20,6 +20,11 @@ const envSchema = z.object({
         (value) => (value === "" ? undefined : value),
         z.string().min(1).optional(),
     ),
+    // Wrong passwords in a row that lock an account (US-08: 5)
+    LOCKOUT_THRESHOLD: z.coerce.number().int().min(1).max(100).default(5),
+    // How often the backend reads the Auth0 logs for failed logins. The logs show an event
+    // 1 to 3 seconds late (plan doc, 5.1), so a shorter interval gains little.
+    LOCKOUT_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(1).default(5),
     // Browser origins allowed to call the API, comma separated, for example
     // "https://login.dolphin.looop.co.jp,http://127.0.0.1:5173". Blank: no CORS.
     CORS_ALLOWED_ORIGINS: z

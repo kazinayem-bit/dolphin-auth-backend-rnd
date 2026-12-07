@@ -1,8 +1,11 @@
 import { buildApp } from "@/app";
 import { createManagementAdapter } from "@/auth0/managementAdapter";
+import { createAccountStatusAdapter, createLoginLogAdapter } from "@/auth0/lockoutAdapters";
 import { createPasswordResetAdapter } from "@/auth0/passwordResetAdapter";
 import { createTokenVerifier } from "@/auth/tokenVerifier";
 import { loadEnv } from "@/config/env";
+import { LockoutCounter } from "@/lockout/lockoutCounter";
+import { LockoutMonitor } from "@/lockout/lockoutMonitor";
 import { PasswordResetService } from "@/passwordReset/passwordResetService";
 import { RequestRateLimiter } from "@/passwordReset/requestRateLimiter";
 import { UserAdminService } from "@/users/userAdminService";
@@ -23,6 +26,34 @@ const passwordReset = env.AUTH0_FRONTEND_CLIENT_ID
       )
     : undefined;
 
+const managementOptions = {
+    domain: env.AUTH0_DOMAIN,
+    clientId: env.AUTH0_M2M_CLIENT_ID,
+    clientSecret: env.AUTH0_M2M_CLIENT_SECRET,
+};
+
+// Lockout (US-08): wrong passwords are counted from the Auth0 log, the account is blocked at the
+// threshold. Starts with the backend. The counter is in memory: lost on restart.
+const lockoutCounter = new LockoutCounter(env.LOCKOUT_THRESHOLD);
+let lockoutMonitor: LockoutMonitor | undefined;
+
+const userAdmin = new UserAdminService(
+    createManagementAdapter(managementOptions),
+    {
+        connection: env.AUTH0_DB_CONNECTION,
+        resultUrl: env.INVITATION_RESULT_URL,
+        ttlSeconds: env.INVITATION_TTL_SECONDS,
+    },
+    undefined,
+    {
+        // The log has no unblock entry, so the unblock route tells the counter.
+        onUnblocked: (userId) => {
+            lockoutCounter.reset(userId);
+            lockoutMonitor?.forget(userId);
+        },
+    },
+);
+
 const app = buildApp({
     passwordReset,
     allowedOrigins: env.CORS_ALLOWED_ORIGINS,
@@ -31,19 +62,20 @@ const app = buildApp({
         audience: env.AUTH0_API_IDENTIFIER,
         rolesClaim: env.ROLES_CLAIM,
     }),
-    userAdmin: new UserAdminService(
-        createManagementAdapter({
-            domain: env.AUTH0_DOMAIN,
-            clientId: env.AUTH0_M2M_CLIENT_ID,
-            clientSecret: env.AUTH0_M2M_CLIENT_SECRET,
-        }),
-        {
-            connection: env.AUTH0_DB_CONNECTION,
-            resultUrl: env.INVITATION_RESULT_URL,
-            ttlSeconds: env.INVITATION_TTL_SECONDS,
-        },
-    ),
+    userAdmin,
     adminRole: env.ADMIN_ROLE,
 });
 
 await app.listen({ port: env.PORT, host: "0.0.0.0" });
+
+lockoutMonitor = new LockoutMonitor({
+    logs: createLoginLogAdapter(managementOptions),
+    accounts: createAccountStatusAdapter(managementOptions),
+    counter: lockoutCounter,
+    block: (userId) => userAdmin.block(userId),
+    onError: (message, error) => app.log.error({ err: error }, message),
+});
+lockoutMonitor.start(env.LOCKOUT_POLL_INTERVAL_SECONDS);
+app.log.info(
+    `Lockout is on: threshold ${env.LOCKOUT_THRESHOLD}, log read every ${env.LOCKOUT_POLL_INTERVAL_SECONDS} s`,
+);
