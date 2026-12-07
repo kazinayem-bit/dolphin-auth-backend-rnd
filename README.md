@@ -6,6 +6,8 @@ access checks). The gaps are listed in `docs/auth0/auth0-vs-authentication-user-
 in dolphin-frontend. When the R&D is done, the code is handed to the backend
 team, who decide whether to use it or build it themselves.
 
+Repository: https://github.com/kazinayem-bit/dolphin-auth-backend-rnd (integration branch `dev`).
+
 Status: first slice. The tenant objects exist in the Dev tenant (since 2026-12-04) and the invitation route has been tried against it. Block, unblock and end-sessions are covered by tests only and have not been tried against the tenant. An invited user who is not an Organization member signed in successfully (plan doc, section 6, question 3).
 
 ## Quick start
