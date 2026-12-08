@@ -27,6 +27,15 @@ describe("loadEnv", () => {
         expect(() => loadEnv({ ...valid, LOCKOUT_THRESHOLD: "0" })).toThrow();
     });
 
+    it("ends a session after 30 idle minutes or 12 hours unless set otherwise", () => {
+        const env = loadEnv(valid);
+        expect(env.SESSION_IDLE_MINUTES).toBe(30);
+        expect(env.SESSION_ABSOLUTE_MINUTES).toBe(720);
+        expect(env.SESSION_STARTED_CLAIM).toBe("https://dolphin.looop.co.jp/session_started_at");
+        expect(loadEnv({ ...valid, SESSION_IDLE_MINUTES: "5" }).SESSION_IDLE_MINUTES).toBe(5);
+        expect(() => loadEnv({ ...valid, SESSION_ABSOLUTE_MINUTES: "0" })).toThrow();
+    });
+
     it("treats the password reset client id as optional, and a blank value as not set", () => {
         expect(loadEnv(valid).AUTH0_FRONTEND_CLIENT_ID).toBeUndefined();
         expect(loadEnv({ ...valid, AUTH0_FRONTEND_CLIENT_ID: "" }).AUTH0_FRONTEND_CLIENT_ID).toBeUndefined();

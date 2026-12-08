@@ -25,6 +25,12 @@ const envSchema = z.object({
     // How often the backend reads the Auth0 logs for failed logins. The logs show an event
     // 1 to 3 seconds late (plan doc, 5.1), so a shorter interval gains little.
     LOCKOUT_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(1).default(5),
+    // Session end (US-10, US-11): idle limit and absolute limit, in minutes
+    SESSION_IDLE_MINUTES: z.coerce.number().int().min(1).default(30),
+    SESSION_ABSOLUTE_MINUTES: z.coerce.number().int().min(1).default(720),
+    // Claim of the access token with the session start (seconds since 1970). Keep it equal to
+    // the Auth0 Action that sets it.
+    SESSION_STARTED_CLAIM: z.string().min(1).default("https://dolphin.looop.co.jp/session_started_at"),
     // Browser origins allowed to call the API, comma separated, for example
     // "https://login.dolphin.looop.co.jp,http://127.0.0.1:5173". Blank: no CORS.
     CORS_ALLOWED_ORIGINS: z

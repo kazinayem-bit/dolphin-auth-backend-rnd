@@ -4,10 +4,12 @@ import swaggerUi from "@fastify/swagger-ui";
 import Fastify, { type FastifyError } from "fastify";
 import { z } from "zod";
 
-import { requireRole } from "@/auth/requireRole";
+import { requireRole, requireUser } from "@/auth/requireRole";
+import { requireSession } from "@/auth/requireSession";
 import type { TokenVerifier } from "@/auth/tokenVerifier";
 import { errorSchema, fail, MessageCode, ok, successSchema } from "@/http/envelope";
 import type { PasswordResetService } from "@/passwordReset/passwordResetService";
+import type { SessionPolicy } from "@/session/sessionPolicy";
 import { EmailAlreadyUsedError, type UserAdminService } from "@/users/userAdminService";
 
 const inviteBody = z.object({ email: z.string().trim().email() });
@@ -19,6 +21,11 @@ interface AppDependencies {
     adminRole: string;
     /** Forgot password. The route is only added when this is given. */
     passwordReset?: PasswordResetService;
+    /**
+     * Session end (US-10, US-11). When given, every admin route also refuses a session past its
+     * idle or 12-hour limit, and `POST /session/extend` is added. Without it neither exists.
+     */
+    sessionPolicy?: SessionPolicy;
     /** Browser origins allowed to call the API (the login screens, the app). Empty or missing: no CORS. */
     allowedOrigins?: string[];
     logger?: boolean;
@@ -52,6 +59,7 @@ export function buildApp({
     userAdmin,
     adminRole,
     passwordReset,
+    sessionPolicy,
     allowedOrigins = [],
     logger = true,
 }: AppDependencies) {
@@ -67,7 +75,10 @@ export function buildApp({
             maxAge: 600,
         });
     }
-    const adminOnly = requireRole(verifyToken, adminRole);
+    // Token and role first, then (when session end is on) the session limits.
+    const adminOnly = sessionPolicy
+        ? [requireRole(verifyToken, adminRole), requireSession(sessionPolicy)]
+        : requireRole(verifyToken, adminRole);
 
     // Every answer, errors included, uses the Search Hub envelope (see http/envelope.ts).
     app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -113,6 +124,48 @@ export function buildApp({
             { schema: { tags: ["system"], summary: "Liveness check" } },
             async () => ({ status: "ok" }),
         );
+
+        if (sessionPolicy) {
+            // Any signed-in user, no role. The session guard counts the call as activity, so the
+            // app calls this when the user acts or chooses "Stay signed in".
+            routes.post(
+                "/session/extend",
+                {
+                    preHandler: [requireUser(verifyToken), requireSession(sessionPolicy)],
+                    schema: {
+                        tags: ["session"],
+                        summary: "Count this call as activity and return the session's expiry times",
+                        security: adminSecurity,
+                        response: {
+                            200: successSchema({
+                                server_time: {
+                                    type: "string",
+                                    description: "Server clock, ISO 8601 UTC. The app measures against this, not its own clock",
+                                },
+                                idle_expires_at: {
+                                    type: "string",
+                                    description: "Idle limit, ISO 8601 UTC. Moves with every request",
+                                },
+                                absolute_expires_at: {
+                                    type: "string",
+                                    description: "12-hour limit, ISO 8601 UTC. Never moves",
+                                },
+                            }),
+                            401: errorSchema,
+                        },
+                    },
+                },
+                async (request) => {
+                    // The guard has set the times; a session that reaches here has them.
+                    const times = request.sessionTimes!;
+                    return ok({
+                        server_time: times.serverTime.toISOString(),
+                        idle_expires_at: times.idleExpiresAt.toISOString(),
+                        absolute_expires_at: times.absoluteExpiresAt.toISOString(),
+                    });
+                },
+            );
+        }
 
         if (passwordReset) {
             // Public: the user is not signed in when they forget the password.

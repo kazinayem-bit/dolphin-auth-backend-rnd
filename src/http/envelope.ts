@@ -29,6 +29,7 @@ export const RESULT_ERROR = "1";
 /** Message codes the backend answers with. */
 export const MessageCode = {
     unauthorized: "UNAUTHORIZED",
+    sessionExpired: "SESSION_EXPIRED",
     forbidden: "FORBIDDEN",
     invalidRequest: "INVALID_REQUEST",
     emailAlreadyUsed: "EMAIL_ALREADY_USED",

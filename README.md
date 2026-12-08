@@ -32,6 +32,7 @@ npm run typecheck
 | `DELETE /admin/users/:userId/sessions` | admin role | Ends all sessions and revokes refresh tokens                                                  | G-07       |
 | `POST /admin/invitations`              | admin role | Body `{ email }`. Creates the account and returns `data.invitation_url`, where the user sets their own password (valid 24 hours). 409 if the email exists | G-16 |
 | `POST /admin/users/:userId/invitations` | admin role | Returns a new `data.invitation_url` for a user who has not set a password yet (resend). Earlier links keep working until they expire | G-03 |
+| `POST /session/extend` | any signed-in user | Counts the call as activity and returns `data.server_time`, `data.idle_expires_at`, `data.absolute_expires_at` (ISO 8601 UTC). 401 `SESSION_EXPIRED` (`data.reason` `idle` or `absolute`) once the session is at or past a limit. Every `/admin` route applies the same check. See "Session end" | G-10 |
 | `POST /password-reset-requests` | anyone (no token) | Forgot password. Body `{ identifier }`: an email or a User ID. Always answers 200 `ACCEPTED` for a valid request, known account or not. Limits: 60 seconds between requests, 5 per hour per account (429 `RATE_LIMITED`, `data.retry_after_seconds`). Only available when `AUTH0_FRONTEND_CLIENT_ID` is set | G-35, G-12 |
 
 Every `/admin` route checks the access token (signature, issuer, audience,
@@ -86,7 +87,10 @@ What the tenant needs:
   that looks like a URL. Nothing is fetched from it and it does not have to exist as a
   website. The default `https://api.dolphin.looop.co.jp` is our own choice, not an Auth0 value.
 - A **role** `admin` (`ADMIN_ROLE`) with the API permission `admin:users`.
-- A post-login **Action** that puts the user's roles in the access token under `ROLES_CLAIM`.
+- A post-login **Action** that puts the user's roles in the access token under `ROLES_CLAIM`, and
+  the session start (seconds since 1970) under `SESSION_STARTED_CLAIM`. The code is in
+  `scripts/setup-tenant.ts` (`actionCode`). An Action that is already deployed must be edited by
+  hand and deployed again, see "Session end".
 - A **machine-to-machine (M2M) app**: an Auth0 app without users or a login screen. The
   backend uses it to call the Auth0 Management API. It is authorised only for
   `read:users`, `update:users`, `delete:sessions`, `delete:refresh_tokens`, `create:users`, `create:user_tickets` (plus `read:logs` for the lockout research).
@@ -164,6 +168,7 @@ Never paste a token into chats, tickets or code.
 | `AUTH0_API_IDENTIFIER` | The API identifier you chose (step 3) |
 | `AUTH0_M2M_CLIENT_ID`, `AUTH0_M2M_CLIENT_SECRET` | M2M app settings in the dashboard (step 4) |
 | `ROLES_CLAIM`, `ADMIN_ROLE` | Our choices. Keep them equal to the Action and the role name |
+| `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_MINUTES`, `SESSION_STARTED_CLAIM` | Optional. Idle limit (default 30), absolute limit (default 720 = 12 hours) and the token claim with the session start (default `https://dolphin.looop.co.jp/session_started_at`, keep it equal to the Action) |
 | `LOCKOUT_THRESHOLD`, `LOCKOUT_POLL_INTERVAL_SECONDS` | Optional. Wrong passwords in a row that lock an account (default 5) and how often the Auth0 logs are read for failed logins (default 5 seconds) |
 | `CORS_ALLOWED_ORIGINS` | Optional. Browser origins allowed to call the API, comma separated (the custom login screens, the app). Blank: no CORS headers |
 | `AUTH0_FRONTEND_CLIENT_ID` | Optional. Public client ID of the app our users sign in to (Dolphin React, see the plan doc, section 3.1). Used by every user-facing flow, today the reset email. Without it the forgot-password route is off |
@@ -251,10 +256,54 @@ Built and unit-tested, not yet tried against the tenant. The login happens on Au
 | Show "4, 3, 2, 1 attempts left", "Contact support", fake countdown for unknown names | Custom login screen (custom domain) |
 | How long and how many fake countdowns to keep (US-08 Dependencies) | Security and Development decision |
 | Old reset links stop working once locked | Not possible with Auth0 tickets (G-16) |
+## Session end (US-10, US-11, gap G-10)
+
+Auth0's own session limits (30 minutes idle, 12 hours maximum, set in the Dev tenant) end the
+sign-in at Auth0, but our API and the app keep working on an access token until it expires.
+The stories want the **server** to refuse at the limit with no grace period, so the backend
+checks it too. Built and unit-tested, not yet tried against the tenant.
+
+- `src/session/sessionPolicy.ts`: the two rules. 12 hours from the session start, never
+  extended. 30 minutes since the last request, extended by every request. A request at or after
+  either time is refused.
+- `src/auth/requireSession.ts`: the guard. It runs after the token check on every `/admin` route
+  and on `POST /session/extend`. A refused request answers 401 `SESSION_EXPIRED` with
+  `data.reason` `idle` or `absolute`, and the action does not run.
+- The session start comes from the token, so the 12-hour rule needs no storage. The first
+  request of a session counts from the token's issue time (`iat`).
+
+**Auth0 step (by hand, then log it in the plan doc):** edit the Action `Add roles to tokens` so
+it also sets the session start, deploy it, and sign in again. Tokens issued before have no
+session start and are refused (401 `UNAUTHORIZED`), which is intended. Add to the end of
+`onExecutePostLogin`:
+
+```js
+const startedAt = event.session && event.session.created_at
+    ? Date.parse(event.session.created_at)
+    : NaN;
+if (!Number.isNaN(startedAt)) {
+    api.accessToken.setCustomClaim("https://dolphin.looop.co.jp/session_started_at", Math.floor(startedAt / 1000));
+}
+```
+
+The name `event.session.created_at` is taken from memory of the Auth0 docs and is not checked yet.
+The live test shows it: decode a new access token (jwt.io) and look for the claim.
+
+**Not tested or not possible yet, and what each one waits for**
+
+| Item | Waits for |
+| --- | --- |
+| The Action sets the claim, and a live sign-in passes the guard | Editing the Action in the Dev tenant, then a manual run |
+| The idle time survives a restart or works on several servers | A shared store (Redis or a database) in the real backend |
+| The access token's own lifetime | Security and Development decision (a short token logs users out while the app has no refresh tokens) |
+| The app shows the countdown from these times | The app calling this API (today it uses a mock timer), and a decision which backend it calls |
+| Whether the session survives closing the browser | Security decision (the story is silent, Auth0 default policy is Persistent) |
+
 ## Known limits
 
-- Access tokens already issued stay valid until they expire. Keep their
-  lifetime short (gaps G-07, G-10).
+- Access tokens already issued stay valid at Auth0 until they expire, but this backend refuses a
+  session past its idle or 12-hour limit (see "Session end"). The token lifetime itself is open
+  (gap G-10).
 - Whether the backend can see every failed login in time for a lockout is not
   proven (gaps G-01, G-02, G-04). Planned: measure a log stream against polling
   the logs API in the dev tenant.
@@ -262,7 +311,8 @@ Built and unit-tested, not yet tried against the tenant. The login happens on Au
 ## Structure
 
 - `src/config` settings, checked at start-up
-- `src/auth` token check and role guard
+- `src/auth` token check, role guard and session guard
+- `src/session` the idle and 12-hour limits
 - `src/auth0` the Management API calls
 - `src/http` the Search Hub response format (envelope)
 - `scripts/` `setup-tenant.ts`, creates the tenant objects (`npm run tenant:setup`)

@@ -37,11 +37,24 @@ const M2M_SCOPES = [
     "read:logs",
 ];
 
+const sessionStartedClaim =
+    process.env.SESSION_STARTED_CLAIM || "https://dolphin.looop.co.jp/session_started_at";
+
+// The second claim is the session start, in seconds. The backend counts the 12-hour limit from
+// it (US-11, G-10). It is only set when Auth0 gives the session's creation time, so a missing
+// claim shows up as a refused request instead of a silently restarted limit.
 const actionCode = `exports.onExecutePostLogin = async (event, api) => {
     const claim = ${JSON.stringify(rolesClaim)};
     const roles = (event.authorization && event.authorization.roles) || [];
     api.accessToken.setCustomClaim(claim, roles);
     api.idToken.setCustomClaim(claim, roles);
+
+    const startedAt = event.session && event.session.created_at
+        ? Date.parse(event.session.created_at)
+        : NaN;
+    if (!Number.isNaN(startedAt)) {
+        api.accessToken.setCustomClaim(${JSON.stringify(sessionStartedClaim)}, Math.floor(startedAt / 1000));
+    }
 };
 `;
 

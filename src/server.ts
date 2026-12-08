@@ -8,6 +8,7 @@ import { LockoutCounter } from "@/lockout/lockoutCounter";
 import { LockoutMonitor } from "@/lockout/lockoutMonitor";
 import { PasswordResetService } from "@/passwordReset/passwordResetService";
 import { RequestRateLimiter } from "@/passwordReset/requestRateLimiter";
+import { SessionPolicy } from "@/session/sessionPolicy";
 import { UserAdminService } from "@/users/userAdminService";
 
 const env = loadEnv();
@@ -61,6 +62,12 @@ const app = buildApp({
         domain: env.AUTH0_DOMAIN,
         audience: env.AUTH0_API_IDENTIFIER,
         rolesClaim: env.ROLES_CLAIM,
+        sessionStartedClaim: env.SESSION_STARTED_CLAIM,
+    }),
+    // Session end (US-10, US-11): needs the session start claim in the token (README, Session end).
+    sessionPolicy: new SessionPolicy({
+        idleMinutes: env.SESSION_IDLE_MINUTES,
+        absoluteMinutes: env.SESSION_ABSOLUTE_MINUTES,
     }),
     userAdmin,
     adminRole: env.ADMIN_ROLE,
