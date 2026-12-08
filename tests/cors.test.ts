@@ -65,8 +65,8 @@ describe("CORS_ALLOWED_ORIGINS", () => {
     const valid = {
         AUTH0_DOMAIN: "d",
         AUTH0_API_IDENTIFIER: "a",
-        AUTH0_M2M_CLIENT_ID: "c",
-        AUTH0_M2M_CLIENT_SECRET: "s",
+        AUTH0_CLIENT_ID: "c",
+        AUTH0_CLIENT_SECRET: "s",
         ROLES_CLAIM: "r",
         INVITATION_RESULT_URL: "http://127.0.0.1:5173",
     };

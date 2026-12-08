@@ -18,8 +18,8 @@ const passwordReset = env.AUTH0_FRONTEND_CLIENT_ID
     ? new PasswordResetService(
           createPasswordResetAdapter({
               domain: env.AUTH0_DOMAIN,
-              clientId: env.AUTH0_M2M_CLIENT_ID,
-              clientSecret: env.AUTH0_M2M_CLIENT_SECRET,
+              clientId: env.AUTH0_CLIENT_ID,
+              clientSecret: env.AUTH0_CLIENT_SECRET,
               connection: env.AUTH0_DB_CONNECTION,
               resetClientId: env.AUTH0_FRONTEND_CLIENT_ID,
           }),
@@ -29,8 +29,8 @@ const passwordReset = env.AUTH0_FRONTEND_CLIENT_ID
 
 const managementOptions = {
     domain: env.AUTH0_DOMAIN,
-    clientId: env.AUTH0_M2M_CLIENT_ID,
-    clientSecret: env.AUTH0_M2M_CLIENT_SECRET,
+    clientId: env.AUTH0_CLIENT_ID,
+    clientSecret: env.AUTH0_CLIENT_SECRET,
 };
 
 // Lockout (US-08): wrong passwords are counted from the Auth0 log, the account is blocked at the
@@ -59,7 +59,7 @@ const app = buildApp({
     passwordReset,
     allowedOrigins: env.CORS_ALLOWED_ORIGINS,
     verifyToken: createTokenVerifier({
-        domain: env.AUTH0_DOMAIN,
+        domain: env.AUTH0_CUSTOM_DOMAIN ?? env.AUTH0_DOMAIN,
         audience: env.AUTH0_API_IDENTIFIER,
         rolesClaim: env.ROLES_CLAIM,
         sessionStartedClaim: env.SESSION_STARTED_CLAIM,

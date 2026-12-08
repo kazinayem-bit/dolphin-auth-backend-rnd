@@ -3,9 +3,16 @@ import { z } from "zod";
 const envSchema = z.object({
     PORT: z.coerce.number().int().positive().default(3001),
     AUTH0_DOMAIN: z.string().min(1),
+    // Domain in the "iss" of the access tokens. Set it to the custom domain (for example
+    // auth.dev.dolphin.looop.co.jp) once the app signs in through it; blank means AUTH0_DOMAIN.
+    // The Management API calls always use AUTH0_DOMAIN (the tenant domain).
+    AUTH0_CUSTOM_DOMAIN: z.preprocess(
+        (value) => (value === "" ? undefined : value),
+        z.string().min(1).optional(),
+    ),
     AUTH0_API_IDENTIFIER: z.string().min(1),
-    AUTH0_M2M_CLIENT_ID: z.string().min(1),
-    AUTH0_M2M_CLIENT_SECRET: z.string().min(1),
+    AUTH0_CLIENT_ID: z.string().min(1),
+    AUTH0_CLIENT_SECRET: z.string().min(1),
     ROLES_CLAIM: z.string().min(1),
     ADMIN_ROLE: z.string().min(1).default("admin"),
     AUTH0_DB_CONNECTION: z.string().min(1).default("Username-Password-Authentication"),

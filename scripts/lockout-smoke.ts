@@ -4,14 +4,14 @@
  *
  *   npm run lockout:smoke -- 120 auth0|6b15054abd9d72730bdf0b81
  *
- * Needs AUTH0_DOMAIN, AUTH0_M2M_CLIENT_ID, AUTH0_M2M_CLIENT_SECRET (scopes read:logs, read:users).
+ * Needs AUTH0_DOMAIN, AUTH0_CLIENT_ID, AUTH0_CLIENT_SECRET (scopes read:logs, read:users).
  */
 import { createAccountStatusAdapter, createLoginLogAdapter } from "@/auth0/lockoutAdapters";
 
 const options = {
     domain: process.env.AUTH0_DOMAIN ?? "",
-    clientId: process.env.AUTH0_M2M_CLIENT_ID ?? "",
-    clientSecret: process.env.AUTH0_M2M_CLIENT_SECRET ?? "",
+    clientId: process.env.AUTH0_CLIENT_ID ?? "",
+    clientSecret: process.env.AUTH0_CLIENT_SECRET ?? "",
 };
 const minutes = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 120);
 const userId = process.argv.find((a) => a.includes("|"));

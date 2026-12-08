@@ -15,7 +15,7 @@
  * Run (the M2M app needs the read:logs scope):
  *   npm run measure:logs -- 240            # watch for 240 seconds (default 180)
  *
- * Needs AUTH0_DOMAIN, AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET.
+ * Needs AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET.
  * The lag is "first seen here" minus Auth0's event time, so it includes any
  * difference between this computer's clock and Auth0's. Polling every 2 seconds
  * adds up to 2 seconds. Nothing secret is printed.
@@ -23,13 +23,13 @@
 export {};
 
 const domain = process.env.AUTH0_DOMAIN ?? "";
-const clientId = process.env.AUTH0_M2M_CLIENT_ID ?? "";
-const clientSecret = process.env.AUTH0_M2M_CLIENT_SECRET ?? "";
+const clientId = process.env.AUTH0_CLIENT_ID ?? "";
+const clientSecret = process.env.AUTH0_CLIENT_SECRET ?? "";
 const watchSeconds = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 180);
 const POLL_MS = 2000;
 
 if (!domain || !clientId || !clientSecret) {
-    console.error("Set AUTH0_DOMAIN, AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET.");
+    console.error("Set AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET.");
     process.exit(1);
 }
 

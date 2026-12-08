@@ -8,19 +8,19 @@
  *
  * Prints, per event type, the field names of the newest event and the
  * identifying fields (user id, typed user name, connection, description). It does not print IP
- * addresses, tokens or passwords. Needs AUTH0_DOMAIN, AUTH0_M2M_CLIENT_ID,
- * AUTH0_M2M_CLIENT_SECRET (scope read:logs).
+ * addresses, tokens or passwords. Needs AUTH0_DOMAIN, AUTH0_CLIENT_ID,
+ * AUTH0_CLIENT_SECRET (scope read:logs).
  */
 export {};
 
 const domain = process.env.AUTH0_DOMAIN ?? "";
-const clientId = process.env.AUTH0_M2M_CLIENT_ID ?? "";
-const clientSecret = process.env.AUTH0_M2M_CLIENT_SECRET ?? "";
+const clientId = process.env.AUTH0_CLIENT_ID ?? "";
+const clientSecret = process.env.AUTH0_CLIENT_SECRET ?? "";
 const minutes = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 15);
 const types = (process.argv.find((a) => /^[a-z_,]+$/.test(a)) ?? "fp,fu").split(",");
 
 if (!domain || !clientId || !clientSecret) {
-    console.error("Set AUTH0_DOMAIN, AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET.");
+    console.error("Set AUTH0_DOMAIN, AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET.");
     process.exit(1);
 }
 

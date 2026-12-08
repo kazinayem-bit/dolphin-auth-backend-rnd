@@ -109,8 +109,8 @@ What the tenant needs:
    Action (deployed and bound to the login flow) and the M2M app with its Management API grant.
 4. **Get the M2M app's client id and secret.** The script prints the client id but never
    the secret. Dashboard > Applications > Applications > **Dolphin Auth Backend R&D (M2M)** >
-   Settings: copy **Client ID** and **Client Secret** into `.env` as `AUTH0_M2M_CLIENT_ID`
-   and `AUTH0_M2M_CLIENT_SECRET`. Set `AUTH0_API_IDENTIFIER` to the same API identifier.
+   Settings: copy **Client ID** and **Client Secret** into `.env` as `AUTH0_CLIENT_ID`
+   and `AUTH0_CLIENT_SECRET`. Set `AUTH0_API_IDENTIFIER` to the same API identifier.
 5. **Remove `AUTH0_MANAGEMENT_TOKEN` from `.env`** (the server does not use it). Delete the
    test application created in step 1 (Applications > Applications > "API Explorer
    Application"), because it can use every Management API scope.
@@ -164,9 +164,10 @@ Never paste a token into chats, tickets or code.
 
 | Variable | Where the value comes from |
 | --- | --- |
-| `AUTH0_DOMAIN` | Tenant domain, for example `looop-dev.jp.auth0.com` (later the custom domain) |
+| `AUTH0_DOMAIN` | Tenant domain, for example `looop-dev.jp.auth0.com`. Used for all Management API calls |
+| `AUTH0_CUSTOM_DOMAIN` | Optional. Custom domain (Dev: `auth.dev.dolphin.looop.co.jp`) that appears as issuer in the access tokens; set it once the app signs in through the custom domain. Blank: `AUTH0_DOMAIN` |
 | `AUTH0_API_IDENTIFIER` | The API identifier you chose (step 3) |
-| `AUTH0_M2M_CLIENT_ID`, `AUTH0_M2M_CLIENT_SECRET` | M2M app settings in the dashboard (step 4) |
+| `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET` | M2M app settings in the dashboard (step 4) |
 | `ROLES_CLAIM`, `ADMIN_ROLE` | Our choices. Keep them equal to the Action and the role name |
 | `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_MINUTES`, `SESSION_STARTED_CLAIM` | Optional. Idle limit (default 30), absolute limit (default 720 = 12 hours) and the token claim with the session start (default `https://dolphin.looop.co.jp/session_started_at`, keep it equal to the Action) |
 | `LOCKOUT_THRESHOLD`, `LOCKOUT_POLL_INTERVAL_SECONDS` | Optional. Wrong passwords in a row that lock an account (default 5) and how often the Auth0 logs are read for failed logins (default 5 seconds) |

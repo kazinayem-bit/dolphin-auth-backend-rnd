@@ -5,8 +5,8 @@ import { loadEnv } from "@/config/env";
 const valid = {
     AUTH0_DOMAIN: "example.jp.auth0.com",
     AUTH0_API_IDENTIFIER: "https://api.example",
-    AUTH0_M2M_CLIENT_ID: "id",
-    AUTH0_M2M_CLIENT_SECRET: "secret",
+    AUTH0_CLIENT_ID: "id",
+    AUTH0_CLIENT_SECRET: "secret",
     ROLES_CLAIM: "https://example/roles",
     INVITATION_RESULT_URL: "http://127.0.0.1:5173",
 };
@@ -17,6 +17,14 @@ describe("loadEnv", () => {
         expect(env.PORT).toBe(3001);
         expect(env.ADMIN_ROLE).toBe("admin");
         expect(env.INVITATION_TTL_SECONDS).toBe(86400);
+    });
+
+    it("takes the token issuer domain from AUTH0_CUSTOM_DOMAIN, and a blank value counts as not set", () => {
+        expect(loadEnv(valid).AUTH0_CUSTOM_DOMAIN).toBeUndefined();
+        expect(loadEnv({ ...valid, AUTH0_CUSTOM_DOMAIN: "" }).AUTH0_CUSTOM_DOMAIN).toBeUndefined();
+        expect(
+            loadEnv({ ...valid, AUTH0_CUSTOM_DOMAIN: "auth.example.jp" }).AUTH0_CUSTOM_DOMAIN,
+        ).toBe("auth.example.jp");
     });
 
     it("locks after 5 wrong passwords and reads the logs every 5 seconds unless set otherwise", () => {
@@ -44,7 +52,7 @@ describe("loadEnv", () => {
 
     it("names the missing settings but never prints values", () => {
         expect(() =>
-            loadEnv({ ...valid, AUTH0_M2M_CLIENT_SECRET: "" }),
-        ).toThrow("AUTH0_M2M_CLIENT_SECRET");
+            loadEnv({ ...valid, AUTH0_CLIENT_SECRET: "" }),
+        ).toThrow("AUTH0_CLIENT_SECRET");
     });
 });
