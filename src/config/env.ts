@@ -38,6 +38,11 @@ const envSchema = z.object({
     // Claim of the access token with the session start (seconds since 1970). Keep it equal to
     // the Auth0 Action that sets it.
     SESSION_STARTED_CLAIM: z.string().min(1).default("https://dolphin.looop.co.jp/session_started_at"),
+    // Password rules set by `npm run password:policy` (US-01, US-06, G-18). Minimum length: 12.
+    // History size: how many passwords Auth0 remembers, the current one included. 1 blocks the
+    // password being replaced, 2 also the one before it (open question, gap document 7).
+    PASSWORD_MIN_LENGTH: z.coerce.number().int().min(1).max(128).default(12),
+    PASSWORD_HISTORY_SIZE: z.coerce.number().int().min(1).max(24).default(1),
     // Browser origins allowed to call the API, comma separated, for example
     // "https://login.dolphin.looop.co.jp,http://127.0.0.1:5173". Blank: no CORS.
     CORS_ALLOWED_ORIGINS: z

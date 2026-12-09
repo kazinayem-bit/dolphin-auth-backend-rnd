@@ -35,6 +35,16 @@ describe("loadEnv", () => {
         expect(() => loadEnv({ ...valid, LOCKOUT_THRESHOLD: "0" })).toThrow();
     });
 
+    it("asks for 12 characters and a password history of 1 unless set otherwise", () => {
+        const env = loadEnv(valid);
+        expect(env.PASSWORD_MIN_LENGTH).toBe(12);
+        expect(env.PASSWORD_HISTORY_SIZE).toBe(1);
+        expect(loadEnv({ ...valid, PASSWORD_HISTORY_SIZE: "2" }).PASSWORD_HISTORY_SIZE).toBe(2);
+        expect(() => loadEnv({ ...valid, PASSWORD_HISTORY_SIZE: "0" })).toThrow();
+        expect(() => loadEnv({ ...valid, PASSWORD_HISTORY_SIZE: "25" })).toThrow();
+        expect(() => loadEnv({ ...valid, PASSWORD_MIN_LENGTH: "1.5" })).toThrow();
+    });
+
     it("ends a session after 30 idle minutes or 12 hours unless set otherwise", () => {
         const env = loadEnv(valid);
         expect(env.SESSION_IDLE_MINUTES).toBe(30);
