@@ -107,6 +107,12 @@ What the tenant needs:
    `esbuild` helper that `tsx` starts: allow `node_modules\@esbuild` or run the command from another terminal.
 3. **Apply:** `npm run tenant:setup -- --apply`. It creates the API, the `admin` role, the
    Action (deployed and bound to the login flow) and the M2M app with its Management API grant.
+   It then sets the repeatable tenant settings (session lifetimes, login profile, attack protection
+   emails off, Application Login URI, Error Page, database connection rules). Each step runs on its own:
+   a setting that is not configured (`APP_URL` or `AUTH0_FRONTEND_CLIENT_ID`
+   empty) shows `[SKIPPED]` with what to set, and a failed one shows `[FAILED]` with the reason (expired
+   token, missing scope, object not found); the command then exits with code 1. Run it again after fixing
+   the reason. The list at the end names what is still done by hand.
 4. **Get the M2M app's client id and secret.** The script prints the client id but never
    the secret. Dashboard > Applications > Applications > **Dolphin Auth Backend R&D (M2M)** >
    Settings: copy **Client ID** and **Client Secret** into `.env` as `AUTH0_CLIENT_ID`
@@ -177,6 +183,7 @@ Never paste a token into chats, tickets or code.
 | `MAIL_TRANSPORT`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | Optional. `fake` (default, writes emails to the log) or `smtp`; see "Emails" below. `SMTP_HOST` is needed for `smtp` |
 | `MAIL_LANGUAGE` | Optional, `en` (default) or `ja`. Language of the emails Dolphin sends |
 | `AUTH0_FRONTEND_CLIENT_ID` | Optional. Public client ID of the app our users sign in to (Dolphin React, see the plan doc, section 3.1). Used by every user-facing flow, today the reset email. Without it the forgot-password route is off |
+| `APP_URL` | Setup script only. Per environment: the HTTPS address of the Dolphin app, for example `https://dev.dolphin.looop.co.jp`. The script sets it as the Application Login URI (an old or expired sign-in link then leads back to a new sign-in) and sets the tenant Error Page to `<APP_URL>/auth-error`. Empty = both steps are skipped with a reason. Run the setup after the app version with the `/auth-error` page is deployed there |
 | `AUTH0_MANAGEMENT_TOKEN` | Setup script only (step 1). Remove it afterwards |
 
 The secret and the token stay in `.env` (or the pipeline's secret store), never in the repo.

@@ -7,6 +7,11 @@
  * Apply:
  *   npm run tenant:setup -- --apply
  *
+ * It also puts the repeatable tenant settings in place (session lifetimes, login profile, attack
+ * protection emails, Application Login URI, Error Page, database connection rules), so Dev, staging and
+ * production are configured the same way. A setting that is not configured or that fails is listed with
+ * its reason at the end; the other steps still run. See "The setup script" in the plan document.
+ *
  * Needs AUTH0_DOMAIN and AUTH0_MANAGEMENT_TOKEN (a short-lived token from
  * Dashboard > Applications > APIs > Auth0 Management API > API Explorer).
  * The token is used only here and is never stored.
@@ -14,7 +19,16 @@
  */
 import { ManagementClient } from "auth0";
 
+import { createManagementRequest } from "../src/auth0/managementRequest.ts";
 import { buildPostLoginActionCode, postLoginActionNeedsUpdate } from "../src/auth0/postLoginAction.ts";
+import {
+    MANUAL_SETTINGS,
+    buildSettingSteps,
+    explainFailure,
+    formatResults,
+    hasFailures,
+    runSettingSteps,
+} from "../src/auth0/tenantSettings.ts";
 
 const apply = process.argv.includes("--apply");
 
@@ -63,7 +77,7 @@ function step(done: boolean, text: string): boolean {
     return !done && apply;
 }
 
-async function main() {
+async function setupObjects() {
     console.log(`${apply ? "APPLY" : "DRY RUN"} on ${domain}\n`);
 
     // 1. API (audience) with the admin permission and RBAC switched on
@@ -194,14 +208,56 @@ async function main() {
         }
     }
 
+}
+
+/** The repeatable settings. Each step runs on its own, so one failure never hides the others. */
+async function setupSettings(): Promise<boolean> {
+    console.log("\nTenant settings");
+    const results = await runSettingSteps(
+        createManagementRequest(domain, token),
+        buildSettingSteps({
+            sessionIdleMinutes: Number(process.env.SESSION_IDLE_MINUTES) || 30,
+            sessionAbsoluteMinutes: Number(process.env.SESSION_ABSOLUTE_MINUTES) || 720,
+            frontendClientId: process.env.AUTH0_FRONTEND_CLIENT_ID ?? "",
+            appUrl: process.env.APP_URL ?? "",
+            dbConnection: process.env.AUTH0_DB_CONNECTION || "Username-Password-Authentication",
+            passwordMinLength: Number(process.env.PASSWORD_MIN_LENGTH) || 12,
+            passwordHistorySize: Number(process.env.PASSWORD_HISTORY_SIZE) || 1,
+        }),
+        apply,
+    );
+    for (const line of formatResults(results)) console.log(line);
+
+    console.log("\nNot done by this script (do by hand):");
+    for (const item of MANUAL_SETTINGS) console.log(`  - ${item}`);
+
+    const skipped = results.filter((r) => r.status === "skipped").length;
+    if (skipped > 0) console.log(`\n${skipped} setting(s) skipped because they are not configured (see the reasons above).`);
+    return !hasFailures(results);
+}
+
+async function main() {
+    let objectsOk = true;
+    try {
+        await setupObjects();
+    } catch (error) {
+        objectsOk = false;
+        console.error(`\n[FAILED] Tenant objects (API, role, Action, M2M app): ${explainFailure(error)}`);
+    }
+    const settingsOk = await setupSettings();
+
     console.log(
         apply
-            ? "\nDone. Add a row per created object to section 4 of docs/auth0/auth0-configuration-and-plan.md."
+            ? "\nDone. Add a row per changed setting or created object to section 4 of docs/auth0/auth0-configuration-and-plan.md."
             : "\nDry run only. Re-run with --apply to make the changes.",
     );
+    if (!objectsOk || !settingsOk) {
+        console.error("\nSome steps FAILED (see [FAILED] above). Fix the reason and run again: finished steps are not repeated.");
+        process.exit(1);
+    }
 }
 
 main().catch((error) => {
-    console.error(error);
+    console.error(explainFailure(error));
     process.exit(1);
 });
