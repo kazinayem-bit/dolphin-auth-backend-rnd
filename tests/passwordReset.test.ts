@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { buildApp } from "@/app";
 import { quoteForSearch } from "@/auth0/passwordResetAdapter";
+import { FakeMailer } from "@/mail/mailer";
 import {
     PasswordResetService,
     type PasswordResetAccount,
@@ -36,7 +37,7 @@ function fakePort(found: PasswordResetAccount | null = account()): PasswordReset
         findAccount: vi.fn(async (identifier: string) =>
             found && (identifier === found.email || identifier === "usr000001") ? found : null,
         ),
-        sendPasswordReset: vi.fn().mockResolvedValue(undefined),
+        createResetTicket: vi.fn().mockResolvedValue("https://tenant/u/reset-verify?ticket=abc#"),
     };
 }
 
@@ -91,23 +92,33 @@ describe("PasswordResetService", () => {
     function setup(found: PasswordResetAccount | null = account()) {
         const port = fakePort(found);
         const time = clock();
-        const service = new PasswordResetService(port, new RequestRateLimiter(RULES, time.now));
-        return { service, port, time };
+        const mailer = new FakeMailer(() => {});
+        const service = new PasswordResetService(port, new RequestRateLimiter(RULES, time.now), {
+            mailer,
+            ttlSeconds: 1800,
+            customDomain: "auth.example.com",
+            language: "en",
+        });
+        return { service, port, time, mailer };
     }
 
-    it("asks for the reset email of a known account found by email", async () => {
-        const { service, port } = setup();
+    it("emails a 30-minute link on the custom domain to a known account found by email", async () => {
+        const { service, port, mailer } = setup();
         const result = await service.request("user@example.com");
         expect(result.status).toBe("accepted");
         if (result.status === "accepted") await result.done;
-        expect(port.sendPasswordReset).toHaveBeenCalledWith("user@example.com");
+        expect(port.createResetTicket).toHaveBeenCalledWith("auth0|u1", 1800);
+        expect(mailer.sent).toHaveLength(1);
+        expect(mailer.sent[0]).toMatchObject({ to: "user@example.com", subject: "Reset your Dolphin password" });
+        expect(mailer.sent[0]?.text).toContain("https://auth.example.com/u/reset-verify?ticket=abc");
+        expect(mailer.sent[0]?.text).toContain("30 minutes");
     });
 
     it("finds the account by User ID and sends to the account's own email", async () => {
-        const { service, port } = setup();
+        const { service, mailer } = setup();
         const result = await service.request("USR000001");
         if (result.status === "accepted") await result.done;
-        expect(port.sendPasswordReset).toHaveBeenCalledWith("user@example.com");
+        expect(mailer.sent.map((message) => message.to)).toEqual(["user@example.com"]);
     });
 
     it("looks the account up with a trimmed, lower-case identifier", async () => {
@@ -117,26 +128,28 @@ describe("PasswordResetService", () => {
     });
 
     it("answers an unknown identifier the same way and sends nothing", async () => {
-        const { service, port } = setup(null);
+        const { service, port, mailer } = setup(null);
         const result = await service.request("nobody@example.com");
         expect(result.status).toBe("accepted");
         if (result.status === "accepted") await result.done;
-        expect(port.sendPasswordReset).not.toHaveBeenCalled();
+        expect(port.createResetTicket).not.toHaveBeenCalled();
+        expect(mailer.sent).toHaveLength(0);
     });
 
     it("sends nothing for a blocked account (a reset must not unlock it) but answers the same", async () => {
-        const { service, port } = setup(account({ blocked: true }));
+        const { service, port, mailer } = setup(account({ blocked: true }));
         const result = await service.request("user@example.com");
         expect(result.status).toBe("accepted");
         if (result.status === "accepted") await result.done;
-        expect(port.sendPasswordReset).not.toHaveBeenCalled();
+        expect(port.createResetTicket).not.toHaveBeenCalled();
+        expect(mailer.sent).toHaveLength(0);
     });
 
     it("sends nothing when the email of the account is not verified", async () => {
-        const { service, port } = setup(account({ emailVerified: false }));
+        const { service, mailer } = setup(account({ emailVerified: false }));
         const result = await service.request("user@example.com");
         if (result.status === "accepted") await result.done;
-        expect(port.sendPasswordReset).not.toHaveBeenCalled();
+        expect(mailer.sent).toHaveLength(0);
     });
 
     it("shares the limit between the email and the User ID of the same account", async () => {
@@ -174,7 +187,11 @@ describe("POST /password-reset-requests", () => {
             userAdmin: new UserAdminService({} as UserAdminPort),
             adminRole: "admin",
             passwordReset: withRoute
-                ? new PasswordResetService(port, new RequestRateLimiter(RULES, time.now))
+                ? new PasswordResetService(port, new RequestRateLimiter(RULES, time.now), {
+                      mailer: new FakeMailer(() => {}),
+                      ttlSeconds: 1800,
+                      language: "en",
+                  })
                 : undefined,
             logger: false,
         });
@@ -230,9 +247,9 @@ describe("POST /password-reset-requests", () => {
         });
     });
 
-    it("still answers 200 when asking Auth0 for the email fails afterwards", async () => {
+    it("still answers 200 when making the link fails afterwards", async () => {
         const { post, port } = setup();
-        vi.mocked(port.sendPasswordReset).mockRejectedValue(new Error("Auth0 is down"));
+        vi.mocked(port.createResetTicket).mockRejectedValue(new Error("Auth0 is down"));
         const response = await post("user@example.com");
         expect(response.statusCode).toBe(200);
         expect(response.body).not.toContain("Auth0 is down");

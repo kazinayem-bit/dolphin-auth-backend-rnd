@@ -10,7 +10,7 @@
     "lockout:smoke": "tsx --env-file=.env scripts/lockout-smoke.ts",
     "tenant:setup": "node --env-file=.env scripts/setup-tenant.ts",
     "password:policy": "node --env-file=.env scripts/set-password-policy.ts",
-    "measure:logs":"node --env-file=.env scripts/measure-failed-logins.ts",
+    "measure:logs": "node --env-file=.env scripts/measure-failed-logins.ts",
     "inspect:logs": "node --env-file=.env scripts/inspect-logs.ts",
     "set-blocked": "node --env-file=.env scripts/set-blocked.ts",
     "userid:experiment": "node --env-file=.env scripts/userid-experiment.ts",
@@ -26,10 +26,12 @@
     "auth0": "^7.9.0",
     "fastify": "^5.12.8",
     "jose": "^6.2.19",
+    "nodemailer": "^10.6.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

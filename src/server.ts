@@ -3,6 +3,8 @@ import { createManagementAdapter } from "@/auth0/managementAdapter";
 import { createAccountStatusAdapter, createLoginLogAdapter } from "@/auth0/lockoutAdapters";
 import { createPasswordResetAdapter } from "@/auth0/passwordResetAdapter";
 import { createTokenVerifier } from "@/auth/tokenVerifier";
+import { FakeMailer, type Mailer } from "@/mail/mailer";
+import { SmtpMailer } from "@/mail/smtpMailer";
 import { loadEnv } from "@/config/env";
 import { LockoutCounter } from "@/lockout/lockoutCounter";
 import { LockoutMonitor } from "@/lockout/lockoutMonitor";
@@ -12,6 +14,20 @@ import { SessionPolicy } from "@/session/sessionPolicy";
 import { UserAdminService } from "@/users/userAdminService";
 
 const env = loadEnv();
+
+// Dolphin sends every authentication email itself; Auth0 sends none. The real mail service is not
+// chosen yet: "fake" writes the emails to the log, "smtp" sends them to any SMTP server (also a local
+// catcher with a web page, MailDev).
+const mailer: Mailer =
+    env.MAIL_TRANSPORT === "smtp"
+        ? SmtpMailer.fromSettings({
+              host: env.SMTP_HOST ?? "",
+              port: env.SMTP_PORT,
+              user: env.SMTP_USER,
+              password: env.SMTP_PASSWORD,
+              from: env.MAIL_FROM,
+          })
+        : new FakeMailer();
 
 // Forgot password: 60 seconds between requests and 5 per hour per account (stories, G-12).
 const passwordReset = env.AUTH0_FRONTEND_CLIENT_ID
@@ -24,6 +40,12 @@ const passwordReset = env.AUTH0_FRONTEND_CLIENT_ID
               resetClientId: env.AUTH0_FRONTEND_CLIENT_ID,
           }),
           new RequestRateLimiter({ minIntervalSeconds: 60, maxPerWindow: 5, windowSeconds: 3600 }),
+          {
+              mailer,
+              ttlSeconds: env.PASSWORD_RESET_TTL_SECONDS,
+              customDomain: env.AUTH0_CUSTOM_DOMAIN,
+              language: env.MAIL_LANGUAGE,
+          },
       )
     : undefined;
 
@@ -44,6 +66,10 @@ const userAdmin = new UserAdminService(
         connection: env.AUTH0_DB_CONNECTION,
         resultUrl: env.INVITATION_RESULT_URL,
         ttlSeconds: env.INVITATION_TTL_SECONDS,
+        mailer,
+        unlockTtlSeconds: env.PASSWORD_RESET_TTL_SECONDS,
+        customDomain: env.AUTH0_CUSTOM_DOMAIN,
+        language: env.MAIL_LANGUAGE,
     },
     undefined,
     {

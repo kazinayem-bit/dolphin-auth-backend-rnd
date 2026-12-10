@@ -9,7 +9,7 @@ interface PasswordResetAdapterOptions {
     clientSecret: string;
     /** Database connection the users are in. */
     connection: string;
-    /** Public client ID of the application the reset email is sent for (for example Dolphin React). */
+    /** Public client ID of the application the reset link is for (for example Dolphin React). */
     resetClientId: string;
 }
 
@@ -18,7 +18,7 @@ export function quoteForSearch(value: string): string {
     return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/** Calls Auth0: finds the account and asks Auth0 to email the reset link. */
+/** Calls Auth0: finds the account and creates the reset link (Dolphin emails it). */
 export function createPasswordResetAdapter({
     domain,
     clientId,
@@ -54,16 +54,14 @@ export function createPasswordResetAdapter({
             };
         },
 
-        async sendPasswordReset(email) {
-            // Auth0's public endpoint: it emails the link with the tenant's template.
-            const response = await fetch(`https://${domain}/dbconnections/change_password`, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ client_id: resetClientId, email, connection }),
+        async createResetTicket(userId, ttlSeconds) {
+            // A ticket only gives the link; Auth0 sends no email for it.
+            const { ticket } = await management.tickets.changePassword({
+                user_id: userId,
+                client_id: resetClientId,
+                ttl_sec: ttlSeconds,
             });
-            if (!response.ok) {
-                throw new Error(`Auth0 password reset request failed with status ${response.status}`);
-            }
+            return ticket;
         },
     };
 }

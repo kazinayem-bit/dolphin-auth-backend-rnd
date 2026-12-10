@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
 
+import { onCustomDomain } from "@/mail/linkHost";
+import type { Mailer } from "@/mail/mailer";
+import { invitationMail, unlockMail, type MailLanguage } from "@/mail/templates";
+
 /** The Auth0 calls the service needs. Kept small so tests can replace it. */
 export interface UserAdminPort {
     setBlocked(userId: string, blocked: boolean): Promise<void>;
@@ -11,7 +15,9 @@ export interface UserAdminPort {
         password: string;
         connection: string;
     }): Promise<{ userId: string }>;
-    /** Returns the link that lets the user set their own password. */
+    /** The email address of the account. */
+    getUserEmail(userId: string): Promise<string>;
+    /** Returns the link that lets the user set their own password. Sends no email. */
     createPasswordChangeTicket(input: {
         userId: string;
         resultUrl: string;
@@ -37,6 +43,13 @@ export interface InvitationSettings {
     resultUrl: string;
     /** How long the invitation link works. */
     ttlSeconds: number;
+    /** Sends the invitation and unlock emails. Dolphin sends them; Auth0 sends none. */
+    mailer: Mailer;
+    /** How long the reset link in the unlock email works (the story wants 30 minutes). */
+    unlockTtlSeconds: number;
+    /** Custom domain the links are put on (the custom screens need it). */
+    customDomain?: string;
+    language: MailLanguage;
 }
 
 /** A password nobody knows: the user sets their own through the invitation link. */
@@ -61,25 +74,25 @@ export class UserAdminService {
     /**
      * Invites a new user (story: the admin sends the invitation, the user opens
      * the link from the email). Creates the account with a password nobody knows
-     * and returns a one-time link where the user sets their own. Sending the
-     * email is the caller's job until an email provider is set up (gap G-15).
+     * and emails a one-time link where the user sets their own. The link is not
+     * returned: only the user who owns the email address may have it.
      */
-    async invite(email: string): Promise<{ userId: string; invitationUrl: string }> {
+    async invite(email: string): Promise<{ userId: string }> {
         const { userId } = await this.auth0.createUser({
             email,
             password: this.generatePassword(),
             connection: this.settings().connection,
         });
-        return { userId, invitationUrl: await this.invitationLink(userId) };
+        await this.sendInvitation(userId, email);
+        return { userId };
     }
 
     /**
-     * Gives a new link to a user who has not set a password yet (resend).
-     * Links given out earlier keep working until they expire (Auth0 cannot
-     * cancel a ticket).
+     * Emails a new link to a user who has not set a password yet (resend).
+     * Links sent earlier stop working: Auth0 makes only the newest ticket valid.
      */
-    async reinvite(userId: string): Promise<{ invitationUrl: string }> {
-        return { invitationUrl: await this.invitationLink(userId) };
+    async reinvite(userId: string): Promise<void> {
+        await this.sendInvitation(userId, await this.auth0.getUserEmail(userId));
     }
 
     private settings(): InvitationSettings {
@@ -87,9 +100,17 @@ export class UserAdminService {
         return this.invitation;
     }
 
-    private invitationLink(userId: string): Promise<string> {
-        const { resultUrl, ttlSeconds } = this.settings();
-        return this.auth0.createPasswordChangeTicket({ userId, resultUrl, ttlSeconds });
+    private async sendInvitation(userId: string, email: string): Promise<void> {
+        const { resultUrl, ttlSeconds, mailer, customDomain, language } = this.settings();
+        const ticket = await this.auth0.createPasswordChangeTicket({ userId, resultUrl, ttlSeconds });
+        await mailer.send(
+            invitationMail({
+                to: email,
+                link: onCustomDomain(ticket, customDomain),
+                validMinutes: Math.round(ttlSeconds / 60),
+                language,
+            }),
+        );
     }
 
     /** Ends every session of the user and stops renewal of their tokens. */
@@ -107,9 +128,28 @@ export class UserAdminService {
     /**
      * Unblocks the account. Auth0's log has no entry that says an account was unblocked, so the
      * lockout counter is told here (`onUnblocked`) and starts again from zero.
+     * When emails are configured, the user gets one email that says the account is unlocked
+     * and carries a reset link (US-09, G-13).
      */
     async unblock(userId: string): Promise<void> {
         await this.auth0.setBlocked(userId, false);
         this.hooks.onUnblocked?.(userId);
+        if (this.invitation) await this.sendUnlock(userId, this.invitation);
+    }
+
+    private async sendUnlock(userId: string, settings: InvitationSettings): Promise<void> {
+        const { resultUrl, unlockTtlSeconds, mailer, customDomain, language } = settings;
+        const [email, ticket] = await Promise.all([
+            this.auth0.getUserEmail(userId),
+            this.auth0.createPasswordChangeTicket({ userId, resultUrl, ttlSeconds: unlockTtlSeconds }),
+        ]);
+        await mailer.send(
+            unlockMail({
+                to: email,
+                link: onCustomDomain(ticket, customDomain),
+                validMinutes: Math.round(unlockTtlSeconds / 60),
+                language,
+            }),
+        );
     }
 }

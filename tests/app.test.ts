@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { buildApp } from "@/app";
 import type { TokenVerifier } from "@/auth/tokenVerifier";
+import { FakeMailer } from "@/mail/mailer";
 import {
     EmailAlreadyUsedError,
     UserAdminService,
@@ -14,10 +15,12 @@ function setup() {
         deleteSessions: vi.fn().mockResolvedValue(undefined),
         revokeRefreshTokens: vi.fn().mockResolvedValue(undefined),
         createUser: vi.fn().mockResolvedValue({ userId: "auth0|new" }),
+        getUserEmail: vi.fn().mockResolvedValue("user@example.com"),
         createPasswordChangeTicket: vi
             .fn()
             .mockResolvedValue("https://tenant/lo/reset?ticket=abc#"),
     };
+    const mailer = new FakeMailer(() => {});
     const verifyToken: TokenVerifier = async (token) => {
         if (token === "admin") return { userId: "auth0|a", roles: ["admin"] };
         if (token === "member") return { userId: "auth0|m", roles: ["member"] };
@@ -27,13 +30,21 @@ function setup() {
         verifyToken,
         userAdmin: new UserAdminService(
             port,
-            { connection: "db", resultUrl: "http://app", ttlSeconds: 86400 },
+            {
+                connection: "db",
+                resultUrl: "http://app",
+                ttlSeconds: 86400,
+                mailer,
+                unlockTtlSeconds: 1800,
+                customDomain: "auth.example.com",
+                language: "en",
+            },
             () => "generated-password",
         ),
         adminRole: "admin",
         logger: false,
     });
-    return { app, port };
+    return { app, port, mailer };
 }
 
 describe("admin routes", () => {
@@ -101,6 +112,25 @@ describe("admin routes", () => {
         expect(port.deleteSessions).not.toHaveBeenCalled();
     });
 
+    it("emails one message that says the account is unlocked and carries a 30-minute link on the custom domain", async () => {
+        const { app, port, mailer } = setup();
+        await app.inject({
+            method: "POST",
+            url: "/admin/users/auth0|u1/unblock",
+            headers: { authorization: "Bearer admin" },
+        });
+        expect(port.createPasswordChangeTicket).toHaveBeenCalledWith(
+            expect.objectContaining({ userId: "auth0|u1", ttlSeconds: 1800 }),
+        );
+        expect(mailer.sent).toHaveLength(1);
+        expect(mailer.sent[0]).toMatchObject({
+            to: "user@example.com",
+            subject: "Your Dolphin account has been unlocked",
+        });
+        expect(mailer.sent[0]?.text).toContain("https://auth.example.com/lo/reset?ticket=abc");
+        expect(mailer.sent[0]?.text).toContain("30 minutes");
+    });
+
     it("ends all sessions and revokes refresh tokens", async () => {
         const { app, port } = setup();
         const response = await app.inject({
@@ -131,19 +161,22 @@ describe("invitations", () => {
             payload,
         });
 
-    it("creates the account and returns the link for the user to set a password", async () => {
-        const { app, port } = setup();
+    it("creates the account and emails the link for the user to set a password", async () => {
+        const { app, port, mailer } = setup();
         const response = await post(app, "/admin/invitations", { email: "new@example.com" });
         expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual({
             resultCode: "0",
             messageList: [],
             processDatetime: expect.stringMatching(/^[0-9]{14}$/),
-            data: {
-                user_id: "auth0|new",
-                invitation_url: "https://tenant/lo/reset?ticket=abc#",
-            },
+            data: { user_id: "auth0|new" },
         });
+        // the link goes only to the invited person, never back to the admin
+        expect(response.body).not.toContain("ticket=");
+        expect(mailer.sent).toHaveLength(1);
+        expect(mailer.sent[0]).toMatchObject({ to: "new@example.com", subject: "Set your Dolphin password" });
+        expect(mailer.sent[0]?.text).toContain("https://auth.example.com/lo/reset?ticket=abc");
+        expect(mailer.sent[0]?.text).toContain("24 hours");
         expect(port.createUser).toHaveBeenCalledWith({
             email: "new@example.com",
             password: "generated-password",
@@ -171,7 +204,7 @@ describe("invitations", () => {
     });
 
     it("answers 409 when the email already has an account", async () => {
-        const { app, port } = setup();
+        const { app, port, mailer } = setup();
         vi.mocked(port.createUser).mockRejectedValue(new EmailAlreadyUsedError());
         const response = await post(app, "/admin/invitations", { email: "taken@example.com" });
         expect(response.statusCode).toBe(409);
@@ -180,6 +213,7 @@ describe("invitations", () => {
             fieldID: ["email"],
         });
         expect(port.createPasswordChangeTicket).not.toHaveBeenCalled();
+        expect(mailer.sent).toHaveLength(0);
     });
 
     it("only lets an admin invite", async () => {
@@ -189,14 +223,13 @@ describe("invitations", () => {
         expect(port.createUser).not.toHaveBeenCalled();
     });
 
-    it("gives a new link to a user who has not set a password yet", async () => {
-        const { app, port } = setup();
+    it("emails a new link to a user who has not set a password yet", async () => {
+        const { app, port, mailer } = setup();
         const response = await post(app, "/admin/users/auth0|u1/invitations");
         expect(response.statusCode).toBe(200);
-        expect(response.json().data).toEqual({
-            user_id: "auth0|u1",
-            invitation_url: "https://tenant/lo/reset?ticket=abc#",
-        });
+        expect(response.json().data).toEqual({ user_id: "auth0|u1" });
+        expect(mailer.sent).toHaveLength(1);
+        expect(mailer.sent[0]?.to).toBe("user@example.com");
         expect(port.createUser).not.toHaveBeenCalled();
         expect(port.createPasswordChangeTicket).toHaveBeenCalledWith(
             expect.objectContaining({ userId: "auth0|u1" }),

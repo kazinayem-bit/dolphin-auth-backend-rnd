@@ -30,10 +30,10 @@ npm run typecheck
 | `POST /admin/users/:userId/block`      | admin role | Blocks the account (Auth0 administrator block), ends its sessions, revokes its refresh tokens | G-02, G-07 |
 | `POST /admin/users/:userId/unblock`    | admin role | Removes the block                                                                             | G-02       |
 | `DELETE /admin/users/:userId/sessions` | admin role | Ends all sessions and revokes refresh tokens                                                  | G-07       |
-| `POST /admin/invitations`              | admin role | Body `{ email }`. Creates the account and returns `data.invitation_url`, where the user sets their own password (valid 24 hours). 409 if the email exists | G-16 |
-| `POST /admin/users/:userId/invitations` | admin role | Returns a new `data.invitation_url` for a user who has not set a password yet (resend). Earlier links keep working until they expire | G-03 |
+| `POST /admin/invitations`              | admin role | Body `{ email }`. Creates the account and emails the user a link where they set their own password (valid 24 hours). The link is never returned to the admin. 409 if the email exists | G-16 |
+| `POST /admin/users/:userId/invitations` | admin role | Emails a new link to a user who has not set a password yet (resend). Earlier links stop working (only the newest ticket is valid) | G-03 |
 | `POST /session/extend` | any signed-in user | Counts the call as activity and returns `data.server_time`, `data.idle_expires_at`, `data.absolute_expires_at` (ISO 8601 UTC). 401 `SESSION_EXPIRED` (`data.reason` `idle` or `absolute`) once the session is at or past a limit. Every `/admin` route applies the same check. See "Session end" | G-10 |
-| `POST /password-reset-requests` | anyone (no token) | Forgot password. Body `{ identifier }`: an email or a User ID. Always answers 200 `ACCEPTED` for a valid request, known account or not. Limits: 60 seconds between requests, 5 per hour per account (429 `RATE_LIMITED`, `data.retry_after_seconds`). Only available when `AUTH0_FRONTEND_CLIENT_ID` is set | G-35, G-12 |
+| `POST /password-reset-requests` | anyone (no token) | Forgot password. Body `{ identifier }`: an email or a User ID. Always answers 200 `ACCEPTED` for a valid request, known account or not. Limits: 60 seconds between requests, 5 per hour per account (429 `RATE_LIMITED`, `data.retry_after_seconds`). Dolphin emails a 30-minute link. Only available when `AUTH0_FRONTEND_CLIENT_ID` is set | G-35, G-12 |
 
 Every `/admin` route checks the access token (signature, issuer, audience,
 expiry) and the admin role from the roles claim (gap G-26).
@@ -49,7 +49,7 @@ frontend parses all endpoints the same way. Keys inside `data` are snake_case.
     "resultCode": "0",
     "messageList": [],
     "processDatetime": "20261204155034",
-    "data": { "user_id": "auth0|abc", "invitation_url": "https://..." }
+    "data": { "user_id": "auth0|abc" }
 }
 ```
 
@@ -173,6 +173,9 @@ Never paste a token into chats, tickets or code.
 | `LOCKOUT_THRESHOLD`, `LOCKOUT_POLL_INTERVAL_SECONDS` | Optional. Wrong passwords in a row that lock an account (default 5) and how often the Auth0 logs are read for failed logins (default 5 seconds) |
 | `PASSWORD_MIN_LENGTH`, `PASSWORD_HISTORY_SIZE` | Optional. Password rules that `npm run password:policy` puts on the database connection `AUTH0_DB_CONNECTION` (dry run by default, `-- --apply` changes the tenant; needs `AUTH0_MANAGEMENT_TOKEN` with `read:connections` and `update:connections`). Minimum length (default 12) and history size (default 1: blocks the password being replaced; 2 also blocks the one before). Log every apply in the plan doc, section 4 |
 | `CORS_ALLOWED_ORIGINS` | Optional. Browser origins allowed to call the API, comma separated (the custom login screens, the app). Blank: no CORS headers |
+| `PASSWORD_RESET_TTL_SECONDS` | Optional, default 1800 (30 minutes, US-06). How long the reset link and the link in the unlock email work |
+| `MAIL_TRANSPORT`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | Optional. `fake` (default, writes emails to the log) or `smtp`; see "Emails" below. `SMTP_HOST` is needed for `smtp` |
+| `MAIL_LANGUAGE` | Optional, `en` (default) or `ja`. Language of the emails Dolphin sends |
 | `AUTH0_FRONTEND_CLIENT_ID` | Optional. Public client ID of the app our users sign in to (Dolphin React, see the plan doc, section 3.1). Used by every user-facing flow, today the reset email. Without it the forgot-password route is off |
 | `AUTH0_MANAGEMENT_TOKEN` | Setup script only (step 1). Remove it afterwards |
 
@@ -223,16 +226,16 @@ user sees after setting a password (gap analysis section 5.3). The link is a sec
 
 `POST /password-reset-requests` (story: forgot password with an email or a User ID, gaps G-35 and G-12).
 
-- **Same answer for every identifier.** The account is looked up for every request, so a known and an unknown identifier cost the same. The answer is 200 `ACCEPTED` for both and never contains an email address. The email is requested from Auth0 after the answer, in the background, so its time is not visible either.
+- **Same answer for every identifier.** The account is looked up for every request, so a known and an unknown identifier cost the same. The answer is 200 `ACCEPTED` for both and never contains an email address. The link is made and the email sent after the answer, in the background, so its time is not visible either.
 - **Email or User ID.** An identifier with `@` is looked up by email, anything else as a username (the User ID). The reset email always goes to the account's own address. The real database connection has no username attribute yet (gap G-33), so a User ID is not found there until it has one.
 - **No email for blocked accounts.** A locked or deactivated account gets the same answer but no email, because an Auth0 password reset removes the administrator block (G-13). The same goes for an account whose email is not verified.
 - **Limits.** 60 seconds between two requests and 5 per hour, per account: an email and a User ID of the same account share them, and an unknown identifier is limited by what was typed (case ignored). The answer is 429 `RATE_LIMITED` with `data.retry_after_seconds` and a `Retry-After` header, for known and unknown identifiers alike.
-- **Switching it on.** Set `AUTH0_FRONTEND_CLIENT_ID` in `.env` to the public client ID of Dolphin React. The email uses the tenant's "Change Password" template.
+- **Switching it on.** Set `AUTH0_FRONTEND_CLIENT_ID` in `.env` to the public client ID of Dolphin React. The email is Dolphin's own (see "Emails" below).
 
 Limits of this R&D version:
 
 - The request history is kept in memory: it is lost on restart and not shared between servers. The real backend needs a shared store.
-- The reset link lifetime (the story wants 30 minutes) is a setting of the tenant's email template (Branding > Email Templates > Change Password, URL lifetime). It has not been set or checked, and it is a tenant change to log.
+- The reset link lifetime is now `PASSWORD_RESET_TTL_SECONDS` (default 30 minutes, tested 2026-12-10), no longer a tenant email template setting.
 - CORS is off until `CORS_ALLOWED_ORIGINS` lists the origins (the custom login screens on the custom domain, the app). Only listed origins are allowed, for GET and POST, and the browser can read `Retry-After`. Tried from a real browser page (the app address) on 2026-12-06: works.
 - The username search can lag a few seconds behind a brand new account (Auth0 search index). The lookup by email does not.
 
@@ -274,8 +277,10 @@ checks it too. Built and unit-tested, not yet tried against the tenant.
 - The session start comes from the token, so the 12-hour rule needs no storage. The first
   request of a session counts from the token's issue time (`iat`).
 
-**Auth0 step (by hand, then log it in the plan doc):** edit the Action `Add roles to tokens` so
-it also sets the session start, deploy it, and sign in again. Tokens issued before have no
+**Auth0 step (log it in the plan doc):** the Action `Add roles to tokens` must also set the session
+start. `npm run tenant:setup -- --apply` does it in every environment: it creates the Action, or updates and
+deploys it when its code differs (the code is in `src/auth0/postLoginAction.ts`, the claim names come from
+`ROLES_CLAIM` and `SESSION_STARTED_CLAIM`). Dev was updated by hand on 2026-12-10 with the same code. Then sign in again. Tokens issued before have no
 session start and are refused (401 `UNAUTHORIZED`), which is intended. Add to the end of
 `onExecutePostLogin`:
 
@@ -288,8 +293,7 @@ if (!Number.isNaN(startedAt)) {
 }
 ```
 
-The name `event.session.created_at` is taken from memory of the Auth0 docs and is not checked yet.
-The live test shows it: decode a new access token (jwt.io) and look for the claim.
+Check a new access token (jwt.io) for the claim after signing in.
 
 **Not tested or not possible yet, and what each one waits for**
 
@@ -326,4 +330,19 @@ Conventions: 4-space indent, alias imports (`@/…`), no secrets in code.
 
 ## Invitations
 
-The backend does not send the email yet: it returns the link. Sending needs an email provider on the tenant (gap G-15) or the backend team's own mail service. The new account gets a random password nobody knows; opening the link lets the user choose one and marks the email as verified. Set `INVITATION_RESULT_URL` to the app address the user lands on afterwards.
+The backend emails the link (see "Emails" below) and does not return it. The new account gets a random password nobody knows; opening the link lets the user choose one and marks the email as verified. Set `INVITATION_RESULT_URL` to the app address the user lands on afterwards.
+
+## Emails
+
+Dolphin sends every authentication email itself, with its own templates; Auth0 sends none (no `/dbconnections/change_password`, no Auth0 email templates). The backend asks Auth0 only for a one-time link (a password change ticket, which sends nothing) and mails it.
+
+| Email | When | Link lifetime |
+| --- | --- | --- |
+| Invitation | `POST /admin/invitations`, `POST /admin/users/:userId/invitations` | `INVITATION_TTL_SECONDS` (24 hours) |
+| Password reset | `POST /password-reset-requests`, only for an existing, unblocked account with a verified email | `PASSWORD_RESET_TTL_SECONDS` (30 minutes) |
+| Unlock | `POST /admin/users/:userId/unblock`: one email that says the account is unlocked and carries the reset link (US-09, G-13) | `PASSWORD_RESET_TTL_SECONDS` |
+
+- **Links are on the custom domain.** Auth0 builds ticket links on the tenant domain, but the custom screens (advanced rendering) only work on the custom domain: on the tenant domain Auth0 shows "Custom domain required". The backend replaces the host with `AUTH0_CUSTOM_DOMAIN`; the path and ticket are unchanged (tested 2026-12-10). Without `AUTH0_CUSTOM_DOMAIN` the link stays on the tenant domain.
+- **Transports.** The real mail service is not chosen yet (question for Infra). `MAIL_TRANSPORT=fake` (default) writes each email to the server log. `MAIL_TRANSPORT=smtp` sends over SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`), so any provider that offers SMTP works. For development with a web inbox run `npx maildev` and set `SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`; the emails then show at http://127.0.0.1:1080. The `Mailer` interface is in `src/mail/mailer.ts`, the SMTP one in `src/mail/smtpMailer.ts` (nodemailer, MIT-0).
+- **Templates** are in `src/mail/templates.ts`, English and Japanese (`MAIL_LANGUAGE`, one language for all until the user's own language is known).
+- **Failures.** Forgot password answers 200 whatever happens and logs a failed send. For invitation and unlock the route answers 500 if the email cannot be made or sent; the account change (created, unblocked) has already happened, so repeat the request.

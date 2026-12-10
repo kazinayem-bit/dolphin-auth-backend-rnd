@@ -35,13 +35,6 @@ interface AppDependencies {
 const adminSecurity = [{ bearerAuth: [] }];
 
 const userIdData = { user_id: { type: "string", description: "Auth0 user ID" } } as const;
-const invitationData = {
-    ...userIdData,
-    invitation_url: {
-        type: "string",
-        description: "Link where the user sets their own password",
-    },
-} as const;
 
 /** Documented answers of an admin route: its success shape and the shared error shape. */
 const adminResponses = (
@@ -260,7 +253,7 @@ export function buildApp({
                 preHandler: adminOnly,
                 schema: {
                     tags: ["admin"],
-                    summary: "Remove the block from the account",
+                    summary: "Remove the block and email the unlock link",
                     security: adminSecurity,
                     response: adminResponses(userIdData),
                 },
@@ -297,7 +290,7 @@ export function buildApp({
                 attachValidation: true,
                 schema: {
                     tags: ["admin"],
-                    summary: "Create an account and return the invitation link",
+                    summary: "Create an account and email the invitation link",
                     security: adminSecurity,
                     body: {
                         type: "object",
@@ -310,7 +303,7 @@ export function buildApp({
                             },
                         },
                     },
-                    response: adminResponses(invitationData, 400, 409),
+                    response: adminResponses(userIdData, 400, 409),
                 },
             },
             async (request, reply) => {
@@ -324,10 +317,7 @@ export function buildApp({
                 }
                 try {
                     const invited = await userAdmin.invite(body.data.email);
-                    return ok({
-                        user_id: invited.userId,
-                        invitation_url: invited.invitationUrl,
-                    });
+                    return ok({ user_id: invited.userId });
                 } catch (error) {
                     if (error instanceof EmailAlreadyUsedError) {
                         return reply
@@ -345,14 +335,14 @@ export function buildApp({
                 preHandler: adminOnly,
                 schema: {
                     tags: ["admin"],
-                    summary: "Return a new invitation link for a user who has not set a password",
+                    summary: "Email a new invitation link to a user who has not set a password",
                     security: adminSecurity,
-                    response: adminResponses(invitationData),
+                    response: adminResponses(userIdData),
                 },
             },
             async (request) => {
-                const { invitationUrl } = await userAdmin.reinvite(request.params.userId);
-                return ok({ user_id: request.params.userId, invitation_url: invitationUrl });
+                await userAdmin.reinvite(request.params.userId);
+                return ok({ user_id: request.params.userId });
             },
         );
     });

@@ -44,6 +44,11 @@ export function createManagementAdapter({
                 throw error;
             }
         },
+        async getUserEmail(userId) {
+            const user = await management.users.get(userId, { fields: "email", include_fields: true });
+            if (!user.email) throw new Error("The account has no email address");
+            return user.email;
+        },
         async createPasswordChangeTicket({ userId, resultUrl, ttlSeconds }) {
             const { ticket } = await management.tickets.changePassword({
                 user_id: userId,

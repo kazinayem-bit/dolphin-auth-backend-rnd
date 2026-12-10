@@ -14,6 +14,8 @@
  */
 import { ManagementClient } from "auth0";
 
+import { buildPostLoginActionCode, postLoginActionNeedsUpdate } from "../src/auth0/postLoginAction.ts";
+
 const apply = process.argv.includes("--apply");
 
 const domain = process.env.AUTH0_DOMAIN ?? "";
@@ -40,23 +42,7 @@ const M2M_SCOPES = [
 const sessionStartedClaim =
     process.env.SESSION_STARTED_CLAIM || "https://dolphin.looop.co.jp/session_started_at";
 
-// The second claim is the session start, in seconds. The backend counts the 12-hour limit from
-// it (US-11, G-10). It is only set when Auth0 gives the session's creation time, so a missing
-// claim shows up as a refused request instead of a silently restarted limit.
-const actionCode = `exports.onExecutePostLogin = async (event, api) => {
-    const claim = ${JSON.stringify(rolesClaim)};
-    const roles = (event.authorization && event.authorization.roles) || [];
-    api.accessToken.setCustomClaim(claim, roles);
-    api.idToken.setCustomClaim(claim, roles);
-
-    const startedAt = event.session && event.session.created_at
-        ? Date.parse(event.session.created_at)
-        : NaN;
-    if (!Number.isNaN(startedAt)) {
-        api.accessToken.setCustomClaim(${JSON.stringify(sessionStartedClaim)}, Math.floor(startedAt / 1000));
-    }
-};
-`;
+const actionCode = buildPostLoginActionCode({ rolesClaim, sessionStartedClaim });
 
 if (!domain || !token) {
     console.error("Set AUTH0_DOMAIN and AUTH0_MANAGEMENT_TOKEN.");
@@ -125,8 +111,21 @@ async function main() {
             runtime: "node22",
         });
     }
+    // An Action that exists but has other code (an older version, or edited by hand) is brought up to
+    // date, so every environment ends up with the same code and the same claim names.
+    let codeChanged = false;
+    if (action?.id) {
+        const current = await management.actions.get(action.id);
+        codeChanged = postLoginActionNeedsUpdate(current.code, actionCode);
+        console.log(
+            `${codeChanged ? (apply ? "[update]" : "[would update]") : "[exists]"} code of Action "${ACTION_NAME}"`,
+        );
+        if (codeChanged && apply) {
+            await management.actions.update(action.id, { code: actionCode });
+        }
+    }
     if (apply && action?.id) {
-        // The new action must be built before it can be deployed.
+        // The new or changed action must be built before it can be deployed.
         for (let i = 0; i < 20; i++) {
             const current = await management.actions.get(action.id);
             if (current.status === "built") break;

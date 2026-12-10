@@ -27,6 +27,14 @@ describe("loadEnv", () => {
         ).toBe("auth.example.jp");
     });
 
+    it("writes emails to the log unless SMTP is chosen, and SMTP needs a host", () => {
+        expect(loadEnv(valid).MAIL_TRANSPORT).toBe("fake");
+        expect(() => loadEnv({ ...valid, MAIL_TRANSPORT: "smtp" })).toThrow("SMTP_HOST");
+        const env = loadEnv({ ...valid, MAIL_TRANSPORT: "smtp", SMTP_HOST: "127.0.0.1" });
+        expect(env.SMTP_PORT).toBe(1025);
+        expect(env.SMTP_USER).toBeUndefined();
+    });
+
     it("locks after 5 wrong passwords and reads the logs every 5 seconds unless set otherwise", () => {
         const env = loadEnv(valid);
         expect(env.LOCKOUT_THRESHOLD).toBe(5);

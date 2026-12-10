@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { buildApp } from "@/app";
+import { FakeMailer } from "@/mail/mailer";
 import { userFromClaims, type AuthenticatedUser, type TokenVerifier } from "@/auth/tokenVerifier";
 import { SessionPolicy } from "@/session/sessionPolicy";
 import { UserAdminService, type UserAdminPort } from "@/users/userAdminService";
@@ -16,6 +17,7 @@ function setup() {
         deleteSessions: vi.fn().mockResolvedValue(undefined),
         revokeRefreshTokens: vi.fn().mockResolvedValue(undefined),
         createUser: vi.fn().mockResolvedValue({ userId: "auth0|new" }),
+        getUserEmail: vi.fn().mockResolvedValue("user@example.com"),
         createPasswordChangeTicket: vi.fn().mockResolvedValue("https://tenant/lo/reset?ticket=abc#"),
     };
     const users: Record<string, AuthenticatedUser> = {
@@ -33,7 +35,14 @@ function setup() {
         verifyToken,
         userAdmin: new UserAdminService(
             port,
-            { connection: "db", resultUrl: "http://app", ttlSeconds: 86400 },
+            {
+                connection: "db",
+                resultUrl: "http://app",
+                ttlSeconds: 86400,
+                mailer: new FakeMailer(() => {}),
+                unlockTtlSeconds: 1800,
+                language: "en",
+            },
             () => "generated-password",
         ),
         adminRole: "admin",
