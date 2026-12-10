@@ -58,8 +58,14 @@ const sessionStartedClaim =
 
 const actionCode = buildPostLoginActionCode({ rolesClaim, sessionStartedClaim });
 
-if (!domain || !token) {
-    console.error("Set AUTH0_DOMAIN and AUTH0_MANAGEMENT_TOKEN.");
+const missing = [
+    !domain && "AUTH0_DOMAIN (the tenant domain, for example looop-dev.jp.auth0.com)",
+    !token &&
+        "AUTH0_MANAGEMENT_TOKEN (a short-lived token: Dashboard > Applications > APIs > Auth0 Management API > API Explorer)",
+].filter(Boolean);
+if (missing.length > 0) {
+    console.error("Cannot start. Not set in the .env file:");
+    for (const name of missing) console.error(`  - ${name}`);
     process.exit(1);
 }
 
